@@ -497,6 +497,37 @@ class AdminDashboardAPITests(APITestCase):
         self.assertIn("latest_kyc_requests", allowed.data)
         self.assertGreaterEqual(allowed.data["stats"]["users_total"], 4)
 
+    def test_management_overview_uses_local_report_days_and_actionable_counts(self):
+        from datetime import UTC, datetime, timedelta
+        from unittest.mock import patch
+
+        from customers.models import CrmTask
+        from sales.models import StoreOrder, StoreOrderStatus
+
+        now = datetime(2026, 12, 9, 22, tzinfo=UTC)
+        OrderRequest.all_objects.filter(pk=self.buy_request["id"]).update(created_at=now - timedelta(minutes=5))
+        OrderRequest.all_objects.filter(pk=self.sell_request["id"]).update(created_at=now - timedelta(hours=5))
+        StoreOrder.objects.create(buyer=self.buyer, status=StoreOrderStatus.QUOTE_REQUESTED, submitted_at=now - timedelta(minutes=1))
+        StoreOrder.objects.create(buyer=self.buyer, status=StoreOrderStatus.DRAFT, submitted_at=now - timedelta(minutes=1))
+        CrmTask.objects.create(title="Overdue", due_at=now - timedelta(days=1))
+        CrmTask.objects.create(title="Due today", due_at=now)
+        CrmTask.objects.create(title="Closed", due_at=now, status=CrmTask.STATUS_COMPLETED)
+
+        url = "/api/v1/admin/dashboard/summary/?view=overview"
+        self.client.force_authenticate(self.seller)
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_403_FORBIDDEN)
+        self.client.force_authenticate(self.admin)
+        with patch("orders.views.timezone.now", return_value=now):
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        self.assertEqual(len(response.data["days"]), 30)
+        self.assertEqual(response.data["days"][-1], {"date": "2026-12-10", "buy": 1, "sell": 0, "direct": 1})
+        self.assertEqual(response.data["days"][-2]["sell"], 1)
+        self.assertEqual(response.data["queue"]["overdue"], 1)
+        self.assertEqual(response.data["queue"]["today"], 1)
+        self.assertEqual(response.data["queue"]["quotes"], 1)
+
     def test_admin_can_manage_order_requests(self):
         self.client.force_authenticate(self.admin)
 

@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import generics, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -49,6 +50,7 @@ from .serializers import (
     WarehouseVerificationSerializer,
 )
 from .services import OrderRequestService, accept_offer
+from .dashboard_report import build_overview
 
 User = get_user_model()
 
@@ -517,6 +519,12 @@ class AdminDashboardSummaryAPIView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdminOrActiveAdminRole]
 
     def get(self, request):
+        if request.query_params.get("view") == "overview":
+            report = build_overview(timezone.now())
+            report["queue"]["kyc"] = KYCRequest.objects.filter(status=KYCStatus.PENDING).count()
+            report["activities"] = _collect_admin_activity_events(limit=6)
+            return Response(report, headers={"Cache-Control": "private, no-store"})
+
         all_requests = OrderRequest.all_objects
         pending_kyc = KYCRequest.objects.filter(status=KYCStatus.PENDING).count()
         pending_warehouse = all_requests.filter(
