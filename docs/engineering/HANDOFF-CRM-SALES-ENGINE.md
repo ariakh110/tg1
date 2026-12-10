@@ -37,3 +37,9 @@
 ## اقدام بعدی
 
 پیش از rollout، migration را فقط در محیط پایگاه دادهٔ موردنظر اجرا و history/countهای داده را بررسی کن. هیچ پیام بیرونی یا deploy از این handoff مجاز نشده است.
+
+## اصلاح پس از مشاهدهٔ محیط جاری (۲۰۲۶-۱۱-۰۸)
+
+- خطای PostgreSQLِ `FOR UPDATE cannot be applied to the nullable side of an outer join` از قفل‌کردن هم‌زمان `CrmAutomationRun` و رابطه‌های nullable آن بود. در پردازش مجدد فقط ردیف automation با `select_for_update(of=("self",))` قفل می‌شود؛ داده‌های رابطه همچنان eager-load می‌شوند.
+- اجرای ناموفق قبلی خودکار دوباره اجرا نمی‌شود؛ پس از انتشار backend، همان ردیف‌ها را از بخش اتوماسیون‌های ناموفق CRM با «تلاش دوباره» اجرا کن.
+- این اصلاح محلی است؛ تست PostgreSQL، deploy و بررسی مرورگر پس از آن انجام نشده‌اند.

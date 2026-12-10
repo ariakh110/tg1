@@ -1,4 +1,30 @@
-# Current engineering handoff: catalog board and amount-only editing
+# Current engineering handoff
+
+## Active task: SMS-panel CRM lead import (2026-11-08)
+
+The one-time importer is `customers/management/commands/import_sms_panel_leads.py`.
+PuTTY helper: `ops/manual_deploy/import_sms_panel_leads.sh`.
+It defaults to preview, skips matching existing phones, creates only stage `new`
+and source `other`, stores panel origin/date in the note, and uses the phone as
+the name as the owner selected. It uses `bulk_create`, so it does not fire CRM
+automation signals, create tasks, or send messages. No schema migration is needed.
+Release bundle: `C:\Users\aria\deploy\crm-sms-leads-import-20261108`.
+No production database was read or changed. The owner runs deployment and import
+on the server; import remains pending preview and explicit hash/count confirmation.
+No tests/build were run for this task.
+
+Task handoff: `HANDOFF-CRM-SMS-IMPORT.md`.
+
+## Previous feature: CRM phone intake (2026-11-07)
+
+Local implementation is ready in `HANDOFF-CRM-PHONE-INTAKE.md` and
+`reports/crm-phone-intake-implementation.fa.md`. The work adds an atomic,
+idempotent quick call form to the CRM sales queue. Django checks, migration
+consistency, touched-file ESLint and whitespace checks passed. No test, build,
+browser QA, provider send, commit, push or deployment was performed. OpenSpec
+CLI is unavailable, so strict CLI validation remains outstanding.
+
+## Previous feature: catalog board and amount-only editing
 
 2026-11-06: owner approved «بله، همین طرح را اجرا کن». Workflow task
 `catalog-board-price-only`; implementation on existing dev-ariakhayer branches.
