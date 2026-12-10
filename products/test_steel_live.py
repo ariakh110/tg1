@@ -71,6 +71,16 @@ class SteelScopeTests(APITestCase):
    opener.return_value.open.return_value.__enter__.return_value.read.return_value=b'[]'
    self.assertEqual(_get_json(MARKETS_URL),[])
    self.assertEqual(opener.return_value.open.return_value.__enter__.return_value.read.call_args.args,(MAX_BYTES+1,))
+ def test_official_http_reader_retries_transient_failure_once(self):
+  from urllib.error import HTTPError
+  from products.ime_live import _get_json,MARKETS_URL
+  with patch('products.ime_live.urllib.request.build_opener') as opener:
+   client=opener.return_value
+   response=client.open.return_value
+   response.__enter__.return_value.read.return_value=b'[]'
+   client.open.side_effect=[HTTPError(MARKETS_URL,503,'unavailable',{},None),response]
+   self.assertEqual(_get_json(MARKETS_URL),[])
+   self.assertEqual(client.open.call_count,2)
  def test_new_steel_shapes_in_legacy_history_are_reclassified_without_raw_edits(self):
   from importlib import import_module
   from django.apps import apps

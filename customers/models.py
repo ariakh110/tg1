@@ -78,6 +78,7 @@ class Customer(models.Model):
     )
     phone = models.CharField(max_length=32, unique=True, db_index=True, verbose_name="موبایل")
     company = models.CharField(max_length=200, blank=True, default="", verbose_name="شرکت")
+    business_sector = models.CharField(max_length=160, blank=True, default="", db_default="", verbose_name="رستهٔ کاری")
     city = models.CharField(max_length=100, blank=True, default="", verbose_name="شهر")
     province = models.CharField(max_length=100, blank=True, default="", verbose_name="استان")
     note = models.TextField(blank=True, default="", verbose_name="یادداشت")
@@ -935,4 +936,53 @@ class CrmDueReminder(models.Model):
                 fields=["kind", "work_id", "due_at", "recipient"],
                 name="customers_unique_due_reminder",
             ),
+        ]
+
+
+class CrmContactCardRequest(models.Model):
+    """The operator's explicit instruction to send one public contact card."""
+
+    key = models.CharField(max_length=100, unique=True)
+    customer = models.ForeignKey(Customer, null=True, on_delete=models.CASCADE, related_name="contact_cards")
+    capture = models.OneToOneField(
+        CrmMobileCallCapture, null=True, blank=True, on_delete=models.CASCADE, related_name="contact_card"
+    )
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    text = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class CrmContactCardDelivery(models.Model):
+    request = models.ForeignKey(CrmContactCardRequest, on_delete=models.CASCADE, related_name="deliveries")
+    channel = models.CharField(max_length=12)
+    phone = models.CharField(max_length=11)
+    chat_url = models.URLField(max_length=350, blank=True, db_default='', default='')
+    status = models.CharField(max_length=20, db_index=True)
+    chat_id = models.CharField(max_length=24, blank=True)
+    invite_digest = models.CharField(max_length=64, null=True, blank=True, unique=True)
+    invite_expires_at = models.DateTimeField(null=True, blank=True)
+    invite_for_sms = models.CharField(max_length=160, blank=True)
+    reference = models.CharField(max_length=80, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["request", "channel"], name="customers_contact_card_channel_unique"),
+        ]
+
+
+class CrmContactCardTelegramBinding(models.Model):
+    """An independently verified private chat, scoped to a specific CRM contact and line."""
+
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE, related_name="contact_card_telegram_bindings")
+    phone = models.CharField(max_length=11)
+    chat_id = models.PositiveBigIntegerField()
+    is_active = models.BooleanField(default=True)
+    verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    verified_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["customer", "phone"], name="customers_contact_card_binding_unique"),
+            models.UniqueConstraint(fields=["chat_id"], condition=Q(is_active=True), name="customers_contact_card_chat_unique"),
         ]

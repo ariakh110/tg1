@@ -12,8 +12,7 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import IsAdminOrActiveAdminRole
-from rest_framework.permissions import IsAdminUser
+from accounts.permissions import IsAdminOrActiveAdminRole, IsUnscopedStaff
 from .tasks import refresh_market
 
 from .external_markets import (
@@ -412,7 +411,7 @@ class GlobalMetalSyncAPIView(APIView):
 
 
 class CommodityExchangeSyncAPIView(APIView):
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsUnscopedStaff]
 
     def post(self, request):
         try:
@@ -431,7 +430,7 @@ class CommodityExchangeLiveAPIView(APIView):
 
 
 class CommodityExchangeLiveSyncAPIView(APIView):
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsUnscopedStaff]
 
     def post(self, request):
         try:

@@ -16,6 +16,11 @@ from pathlib import Path
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+AUTH_SESSION_TRUSTED_PROXIES = tuple(filter(None, (
+    ip.strip() for ip in os.environ.get("AUTH_SESSION_TRUSTED_PROXIES", "").split(",")
+)))
+GEOIP_PATH = os.environ.get("GEOIP_PATH", "")
+
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.0/howto/deployment/checklist/
@@ -103,7 +108,7 @@ REST_FRAMEWORK = {
 
     # Authentication: include JWT (simplejwt) and session auth as fallbacks
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'accounts.device_sessions.DeviceJWTAuthentication',
         'rest_framework.authentication.SessionAuthentication',
         'rest_framework.authentication.BasicAuthentication',
     ),
@@ -143,6 +148,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'accounts.device_sessions.DeviceSessionMiddleware',
     'accounts.middleware.CrmSalesDjangoAdminGuard',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
@@ -278,6 +284,14 @@ CKEDITOR_5_FILE_STORAGE = "tg1.storage_backends.CKEditor5Storage"
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_CONTENT_MODEL = os.environ.get("OPENAI_CONTENT_MODEL", "gpt-5-mini")
 OPENAI_API_TIMEOUT_SECONDS = int(os.environ.get("OPENAI_API_TIMEOUT_SECONDS", "30"))
+
+# Public CRM contact card and its dedicated Telegram bot.
+CRM_CARD_TELEGRAM_TOKEN = os.environ.get("CRM_CARD_TELEGRAM_TOKEN", "")
+CRM_CARD_TELEGRAM_BOT = os.environ.get("CRM_CARD_TELEGRAM_BOT", "")
+CRM_CARD_TELEGRAM_WEBHOOK_SECRET = os.environ.get("CRM_CARD_TELEGRAM_WEBHOOK_SECRET", "")
+CRM_CARD_TELEGRAM_URL = os.environ.get("CRM_CARD_TELEGRAM_URL", "")
+CRM_CARD_BALE_URL = os.environ.get("CRM_CARD_BALE_URL", "")
+CRM_CARD_WHATSAPP_URL = os.environ.get("CRM_CARD_WHATSAPP_URL", "")
 MARKET_HTTP_TIMEOUT_SECONDS = int(os.environ.get("MARKET_HTTP_TIMEOUT_SECONDS", "15"))
 PURCHASE_INQUIRY_SMS_DAILY_LIMIT = int(os.environ.get('PURCHASE_INQUIRY_SMS_DAILY_LIMIT', '200'))
 METALS_DEV_API_KEY = os.environ.get("METALS_DEV_API_KEY", "")

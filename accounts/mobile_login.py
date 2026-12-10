@@ -17,8 +17,8 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import BaseThrottle
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.device_sessions import DeviceJWTAuthentication
+from .device_sessions import issue_token_pair
 
 from core.models import SiteSettings
 from customers.services import normalize_phone
@@ -151,7 +151,7 @@ def issue_code(phone, bind_user_id, channel="sms"):
     return {'request_id': str(request_id), 'expires_in': 300, 'resend_after': 60, 'channel': channel}
 
 
-def consume_code(data, bind_user_id):
+def consume_code(data, bind_user_id, request):
     """All credential changes and code consumption commit together."""
     invalid = {'detail': 'کد نادرست، مصرف‌شده یا منقضی است؛ دوباره درخواست کد کنید.'}
     with transaction.atomic():
@@ -191,8 +191,7 @@ def consume_code(data, bind_user_id):
             Profile.objects.update_or_create(user=user, defaults={'phone': slot.phone})
         if not user.is_active:
             return Response({'detail': 'حساب غیرفعال است.'}, status=403)
-        refresh = RefreshToken.for_user(user)
-        return Response({'access': str(refresh.access_token), 'refresh': str(refresh),
+        return Response({**issue_token_pair(request, user),
             'user': {'id': user.pk, 'username': user.username, 'email': user.email, 'is_active': user.is_active}})
 
 
@@ -219,26 +218,26 @@ class MobileVerifyView(APIView):
         serializer = VerifyInput(data=request.data); serializer.is_valid(raise_exception=True)
         budget('verify-ip', BaseThrottle().get_ident(request), 60, 30)
         try:
-            return consume_code(serializer.validated_data, request.user.pk if self.binding else None)
+            return consume_code(serializer.validated_data, request.user.pk if self.binding else None, request)
         except IntegrityError:
             return Response({'detail': 'اتصال شماره تغییر کرده است؛ دوباره تلاش کنید.'}, status=409)
 
 
 class BindCodeView(MobileCodeView):
     permission_classes = [IsAuthenticated]
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [DeviceJWTAuthentication]
     binding = True
 
 
 class BindVerifyView(MobileVerifyView):
     permission_classes = [IsAuthenticated]
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [DeviceJWTAuthentication]
     binding = True
 
 
 class MobileBindingView(APIView):
     permission_classes = [IsAuthenticated]
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [DeviceJWTAuthentication]
     def get(self, request):
         phone = PhoneLoginIdentity.objects.filter(user=request.user).values_list('phone', flat=True).first()
         return Response({'phone': phone})

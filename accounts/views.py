@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from accounts.device_sessions import DeviceJWTAuthentication
 
 from products.serializers import SellerSerializer
 
@@ -201,13 +201,10 @@ class GoogleAuthAPIView(APIView):
         elif not user.is_active:
             return Response({"detail": "inactive_account"}, status=status.HTTP_403_FORBIDDEN)
 
-        from rest_framework_simplejwt.tokens import RefreshToken
-
-        refresh = RefreshToken.for_user(user)
+        from .device_sessions import issue_token_pair
         return Response(
             {
-                "access": str(refresh.access_token),
-                "refresh": str(refresh),
+                **issue_token_pair(request, user),
                 "user": {
                     "id": user.pk,
                     "username": user.username,
@@ -220,7 +217,7 @@ class GoogleAuthAPIView(APIView):
 
 
 class ProfileAPIView(APIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [DeviceJWTAuthentication]
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request, *args, **kwargs):

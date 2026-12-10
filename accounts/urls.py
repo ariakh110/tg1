@@ -1,4 +1,5 @@
 from django.urls import path
+from .device_session_views import AdminDeviceSessionsView, LogoutDeviceView
 from .mobile_login import MobileCodeView, MobileVerifyView, BindCodeView, BindVerifyView, MobileBindingView, MobileChannelsView
 from .views import (
     ProfileDetailView,
@@ -13,6 +14,9 @@ from products.views import SellerDetailView
 # `tg1/urls.py` includes this file under `path('api/', include('accounts.urls'))`
 # so the final routes become /api/auth/register/ and /api/auth/profile/.
 urlpatterns = [
+    path("auth/logout/", LogoutDeviceView.as_view()),
+    path("admin/security/sessions/", AdminDeviceSessionsView.as_view()),
+    path("admin/security/sessions/<uuid:pk>/", AdminDeviceSessionsView.as_view(http_method_names=["delete", "options"])),
     path("auth/mobile/channels/", MobileChannelsView.as_view()),
     path("auth/mobile/code/", MobileCodeView.as_view()),
     path("auth/mobile/verify/", MobileVerifyView.as_view()),

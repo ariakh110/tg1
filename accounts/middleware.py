@@ -1,6 +1,6 @@
 from django.http import HttpResponseForbidden
 
-from .models import RoleCode
+from .models import RoleCode, SCOPED_CRM_ROLES
 
 
 class CrmSalesDjangoAdminGuard:
@@ -18,7 +18,7 @@ class CrmSalesDjangoAdminGuard:
             and user
             and user.is_authenticated
             and not user.is_superuser
-            and user.roles.filter(role=RoleCode.CRM_SALES, is_active=True).exists()
+            and user.roles.filter(role__in=SCOPED_CRM_ROLES, is_active=True).exists()
         ):
             return HttpResponseForbidden("CRM sales accounts must use the scoped CRM interface.")
         return self.get_response(request)

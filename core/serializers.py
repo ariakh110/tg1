@@ -25,10 +25,15 @@ class SiteSettingsSerializer(serializers.ModelSerializer):
 	openai_configured = serializers.SerializerMethodField()
 	global_metals = serializers.SerializerMethodField()
 	commodity_exchange = serializers.SerializerMethodField()
+	contact_card_links = serializers.SerializerMethodField()
 
 	class Meta:
 		model = models.SiteSettings
-		fields = ('sms_login_enabled', 'site_name', 'google_oauth_client_id', 'google_tag_manager_id', 'openai_content_model', 'openai_configured', 'head_scripts', 'footer_scripts', 'sections', 'global_metals', 'commodity_exchange')
+		fields = ('sms_login_enabled', 'site_name', 'google_oauth_client_id', 'google_tag_manager_id', 'openai_content_model', 'openai_configured', 'head_scripts', 'footer_scripts', 'sections', 'global_metals', 'commodity_exchange', 'contact_card_links')
+
+	def get_contact_card_links(self, obj):
+		from customers.contact_cards import public_links
+		return public_links()
 
 	def get_commodity_exchange(self, obj):
 		return {'auto_refresh': obj.ime_auto_refresh, 'refresh_minutes': obj.ime_refresh_minutes}
@@ -49,6 +54,7 @@ class SiteSettingsSerializer(serializers.ModelSerializer):
 			'available_instruments': available_global_metals(),
 		}
 
+	# کلیدهای نمایش بخش‌ها را در پاسخ تنظیمات عمومی سایت قرار می‌دهد.
 	def get_sections(self, obj):
 		return {
 			'marketplace': obj.marketplace_enabled,
@@ -56,4 +62,5 @@ class SiteSettingsSerializer(serializers.ModelSerializer):
 			'export': obj.export_enabled,
 			'offers': obj.offers_enabled,
 			'blog': obj.blog_enabled,
+			'trailers': obj.trailers_enabled,
 		}

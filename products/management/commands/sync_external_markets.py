@@ -5,12 +5,14 @@ from products.tasks import refresh_market
 from products.external_markets import MarketSyncError
 
 
+# فرمان زمان‌بندی‌شدهٔ به‌روزرسانی داده‌های بازار است.
 class Command(BaseCommand):
     help = 'Check both market schedules using admin intervals and database leases.'
 
+    # ابتدا تابلوی زنده و سپس سایر بازارها را بررسی می‌کند. نتیجهٔ کلی اجرای زمان‌بند ثبت می‌شود تا خطای هر بازار قابل پیگیری باشد.
     def handle(self, *args, **options):
         errors = []
-        for key in ('ime', 'ime_live', 'metals_dev'):
+        for key in ('ime_live', 'ime', 'metals_dev'):
             try:
                 self.stdout.write(f'{key}: {refresh_market(key)}')
             except MarketSyncError as exc:

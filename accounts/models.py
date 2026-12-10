@@ -1,3 +1,5 @@
+import uuid
+
 from django.db import models
 from django.conf import settings
 from django.utils.translation import gettext_lazy as _
@@ -55,6 +57,9 @@ class RoleCode(models.TextChoices):
     ADMIN = "ADMIN", _("Admin")
     MARKETER = "MARKETER", _("Marketer")
     CRM_SALES = "CRM_SALES", _("CRM Sales")
+
+
+SCOPED_CRM_ROLES = (RoleCode.CRM_SALES, RoleCode.MARKETER)
 
 
 class UserRole(models.Model):
@@ -119,3 +124,26 @@ class PhoneLoginChallenge(models.Model):
     sent = models.BooleanField(default=False)
     consumed = models.BooleanField(default=False)
     bind_user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.CASCADE)
+
+
+class DeviceSession(models.Model):
+    """Server-side authority for a JWT pair or a Django login."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=8)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    device = models.CharField(max_length=80, blank=True)
+    user_agent = models.CharField(max_length=255, blank=True)
+    city = models.CharField(max_length=80, blank=True)
+    country = models.CharField(max_length=80, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+",
+    )
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "revoked_at", "expires_at"])]

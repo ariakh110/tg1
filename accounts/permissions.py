@@ -1,12 +1,12 @@
 from rest_framework import permissions
 from .admin_sections import ALL, effective_admin_sections
-from .models import RoleCode, UserRole
+from .models import RoleCode, SCOPED_CRM_ROLES, UserRole
 
 
 def _is_limited_crm_sales(user):
     return (
         not user.is_superuser
-        and UserRole.objects.filter(user=user, role=RoleCode.CRM_SALES, is_active=True).exists()
+        and UserRole.objects.filter(user=user, role__in=SCOPED_CRM_ROLES, is_active=True).exists()
     )
 
 
@@ -85,6 +85,13 @@ class IsAdminOrActiveAdminRole(permissions.BasePermission):
         if multiple:
             result.update(multiple)
         return result or None
+
+
+class IsUnscopedStaff(permissions.IsAdminUser):
+    """Preserve staff-only access without granting it to scoped CRM accounts."""
+
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and not _is_limited_crm_sales(request.user)
 
 
 class IsFullAdminUser(permissions.BasePermission):

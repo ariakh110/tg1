@@ -52,18 +52,53 @@ class CrmProfileAndReminderTests(APITestCase):
             "role_code": "CRM_SALES", "phone": "+۹۸۹۱۲۳۴۰۰۰۰۰",
             "direction": "inbound", "summary": "تماس فروش",
             "call_at": now, "consented_at": now,
-            "customer_profile": {"name": "رضا", "job_title": "مسئول خرید", "decision_role": "yes"},
+            "customer_profile": {
+                "name": "رضا", "job_title": "مسئول خرید", "decision_role": "yes",
+                "province": "خراسان رضوی", "city": "مشهد", "business_sector": "پخش آهن",
+            },
         }
         url = "/api/v1/crm/mobile-call-captures/"
         response = self.client.post(url, payload, format="json")
         self.assertEqual(response.status_code, 201, response.data)
         customer = Customer.objects.get(phone="09123400000")
         self.assertEqual((customer.name, customer.job_title, customer.assigned_to_id), ("رضا", "مسئول خرید", self.sales.pk))
+        self.assertEqual((customer.province, customer.city, customer.business_sector), ("خراسان رضوی", "مشهد", "پخش آهن"))
         customer.name = "رضا رضایی"
-        customer.save(update_fields=["name"])
+        customer.business_sector = "فروشگاه مصالح"
+        customer.save(update_fields=["name", "business_sector"])
         self.assertEqual(self.client.post(url, payload, format="json").status_code, 200)
         customer.refresh_from_db()
         self.assertEqual(customer.name, "رضا رضایی")
+        self.assertEqual(customer.business_sector, "فروشگاه مصالح")
+
+    def test_mobile_intake_saves_complete_profile_and_web_can_edit_it(self):
+        self.client.force_authenticate(self.sales)
+        url = "/api/v1/crm/mobile/customers/"
+        profile = {
+            "name": "مهدی", "company": "صنایع فلزی", "job_title": "مدیرعامل",
+            "decision_role": "yes", "province": "آذربایجان شرقی", "city": "تبریز",
+            "business_sector": "ساخت سازهٔ فلزی", "note": "استعلام ماهانه",
+        }
+        response = self.client.post(url, {"phone": "۰۹۱۲۱۱۱۲۳۴۵", **profile}, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        pk = response.data["id"]
+        details = self.client.get(f"{url}{pk}/").data
+        self.assertEqual(details["phone"], "09121112345")
+        self.assertEqual(details["assigned_to"], self.sales.pk)
+        self.assertEqual({key: details[key] for key in profile}, profile)
+        for query in ("سازه", "آذربایجان"):
+            self.assertEqual([row["id"] for row in self.client.get(url, {"q": query}).data["results"]], [pk])
+        self.assertEqual(self.client.post(url, {"phone": "+989121112345", **profile}, format="json").status_code, 400)
+        self.assertEqual(Customer.objects.filter(phone="09121112345").count(), 1)
+
+        self.client.force_authenticate(self.admin)
+        web = f"/api/crm/customers/{pk}/"
+        data = self.client.get(web).data
+        self.assertEqual((data["province"], data["business_sector"]), ("آذربایجان شرقی", "ساخت سازهٔ فلزی"))
+        response = self.client.patch(f"{web}profile/", {"business_sector": "پیمانکاری"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.client.force_authenticate(self.sales)
+        self.assertEqual(self.client.get(f"{url}{pk}/").data["business_sector"], "پیمانکاری")
 
     def test_bale_binding_allows_a_salesperson_without_granting_global_crm_access(self):
         self.client.force_authenticate(self.admin)

@@ -3,6 +3,7 @@ import re
 
 from django.db import models
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from mptt.models import MPTTModel, TreeForeignKey
 from django.utils import timezone
 from django.utils.html import strip_tags
@@ -13,6 +14,50 @@ try:
     import jdatetime
 except Exception:
     jdatetime = None
+
+
+class TrailerListing(models.Model):
+    class Kind(models.TextChoices):
+        FLATBED = "flatbed", "کفی ساده"
+        COIL = "coil", "کفی رول‌بر"
+        CONTAINER = "container", "تیغهٔ کانتینربر"
+
+    class Condition(models.TextChoices):
+        NEW = "new", "نو"
+        USED = "used", "کارکرده"
+
+    class Availability(models.TextChoices):
+        STOCK = "stock", "موجود"
+        ORDER = "order", "سفارشی"
+
+    reference = models.SlugField(max_length=40, unique=True, verbose_name="کد فروش")
+    title = models.CharField(max_length=100, verbose_name="عنوان")
+    kind = models.CharField(max_length=12, choices=Kind.choices, verbose_name="نوع")
+    condition = models.CharField(max_length=8, choices=Condition.choices, verbose_name="وضعیت")
+    availability = models.CharField(max_length=8, choices=Availability.choices, default=Availability.ORDER, verbose_name="موجودی")
+    manufacturer = models.CharField(max_length=80, blank=True, verbose_name="سازنده و مدل")
+    model_year = models.CharField(max_length=12, blank=True, verbose_name="سال ساخت (با تقویم)")
+    city = models.CharField(max_length=80, blank=True, verbose_name="شهر بازدید یا تحویل")
+    deck_length_mm = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)], verbose_name="طول مفید کف به میلی‌متر")
+    deck_width_mm = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)], verbose_name="عرض مفید کف به میلی‌متر")
+    tare_kg = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)], verbose_name="وزن خالی به کیلوگرم")
+    gross_weight_kg = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)], verbose_name="وزن ناخالص فنی به کیلوگرم")
+    axle_count = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(1)], verbose_name="تعداد محور")
+    running_gear = models.CharField(max_length=180, blank=True, verbose_name="مشخصات محور، تعلیق و ترمز")
+    coupling = models.CharField(max_length=180, blank=True, verbose_name="ارتفاع اتصال و مشخصات میل‌ریش")
+    load_securing = models.CharField(max_length=220, blank=True, verbose_name="کف، تجهیزات و مهار بار")
+    inspection = models.CharField(max_length=240, blank=True, verbose_name="گزارش وضعیت، مدارک یا گارانتی عمومی")
+    photo = models.ImageField(upload_to="trailer-listings/", blank=True, verbose_name="عکس واقعی دستگاه")
+    is_published = models.BooleanField(default=False, db_index=True, verbose_name="منتشر شود")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-pk"]
+        verbose_name = "تریلر و کفی"
+        verbose_name_plural = "تریلر و کفی"
+
+    def __str__(self):
+        return f"{self.reference} · {self.title}"
 
 
 class JalaliDateTimeField(models.DateTimeField):

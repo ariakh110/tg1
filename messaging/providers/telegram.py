@@ -88,9 +88,9 @@ def answer_callback_query(token, callback_query_id, text="", *, base_url=""):
     return _call(token, "answerCallbackQuery", {"callback_query_id": callback_query_id, "text": text}, base_url=base_url)
 
 
-def set_webhook(token, webhook_url, *, base_url=""):
+def set_webhook(token, webhook_url, *, base_url="", secret_token=""):
     """تعیینِ آدرسِ وب‌هوک تا آپدیت‌های ربات به بک‌اند ارسال شوند. رشتهٔ خالی ⇒ حذفِ وب‌هوک."""
-    return _call(token, "setWebhook", {"url": webhook_url}, base_url=base_url)
+    return _call(token, "setWebhook", {"url": webhook_url, "secret_token": secret_token}, base_url=base_url)
 
 
 def set_my_commands(token, commands, *, base_url=""):

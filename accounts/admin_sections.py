@@ -5,7 +5,7 @@ idهای این لیست دقیقاً با `id`های نوار کناریِ پن
 یکی هستند تا فیلترِ منو و enforcementِ سرور با یک واژگانِ مشترک کار کنند.
 """
 
-from .models import RoleCode
+from .models import RoleCode, SCOPED_CRM_ROLES
 
 # مقدارِ ویژه: دسترسیِ کامل به همهٔ بخش‌ها (سوپریوزر، استافِ غیر CRM_SALES و نقشِ ADMIN).
 ALL = "ALL"
@@ -34,20 +34,14 @@ ADMIN_SECTIONS = [
     "assistant",
     "seo-assistant",
     "settings",
+    "security",
 ]
 
 # نگاشتِ نقش‌های غیرسوپرادمین به بخش‌های مجاز.
 # ADMIN = دسترسی کامل؛ MARKETER = فقط CRM/فروش.
 ROLE_SECTIONS = {
     RoleCode.ADMIN: ALL,
-    RoleCode.MARKETER: [
-        "crm",
-        "crm-followups",
-        "crm-funnel",
-        "messaging",
-        "assistant",
-        "direct-sales",
-    ],
+
 }
 
 
@@ -66,7 +60,7 @@ def effective_admin_sections(user):
     )
     # A CRM salesperson remains least-privileged even if a legacy account is
     # marked Django staff. Their CRM access goes through the scoped mobile API.
-    if RoleCode.CRM_SALES in active_roles:
+    if active_roles.intersection(SCOPED_CRM_ROLES):
         return set()
     if user.is_staff:
         return ALL

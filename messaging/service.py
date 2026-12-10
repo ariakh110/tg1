@@ -22,6 +22,7 @@ from .models import (
     MessagingSettings,
     OutboundMessage,
 )
+from .sms_receipts import KAVENEGAR_STATUS_MAP, kavenegar_status_code
 from .phones import is_valid_mobile, normalize_phone
 from .providers import kavenegar, safir, telegram
 
@@ -108,6 +109,13 @@ def send_sms(recipient, message, *, customer=None, purpose=OutboundMessage.PURPO
         msg.provider_message_id = result.message_id
         msg.cost = result.cost
         msg.error = result.error[:400]
+        if isinstance(meta, dict) and "contact_card_id" in meta and result.ok:
+            entry = (result.raw or {}).get("entry")
+            if isinstance(entry, dict):
+                code = kavenegar_status_code(entry.get("status"))
+                if code in KAVENEGAR_STATUS_MAP:
+                    msg.status = KAVENEGAR_STATUS_MAP[code]
+                    msg.meta = {**meta, "kavenegar_status": code}
 
     msg.save()
     if customer and log_activity:
@@ -197,6 +205,7 @@ def _phone_candidates(raw):
 @transaction.atomic
 def replace_group_members(group, *, customer_ids=None, phones=None):
     """Replace a saved group's members from CRM ids and pasted/exported numbers."""
+    group = MessagingContactGroup.objects.select_for_update().get(pk=group.pk)
     customer_ids = _id_list(customer_ids)
     customers = list(Customer.objects.filter(pk__in=customer_ids, is_active=True))
     pasted, invalid = _phone_candidates(phones)
@@ -246,6 +255,19 @@ def replace_group_members(group, *, customer_ids=None, phones=None):
     }
 
 
+def customers_by_normalized_phone(phones, *, lock=False):
+    variants = set(phones)
+    for phone in phones:
+        variants.update({f"98{phone[1:]}", f"+98{phone[1:]}", f"0098{phone[1:]}"})
+    queryset = Customer.objects.filter(phone__in=variants).order_by("pk")
+    if lock:
+        queryset = queryset.select_for_update()
+    matches = defaultdict(list)
+    for customer in queryset:
+        matches[normalize_phone(customer.phone)].append(customer)
+    return matches
+
+
 def resolve_audience(selectors, *, channel=OutboundMessage.CHANNEL_SMS):
     """Resolve unique recipients and require explicit consent for the selected channel."""
     selectors = selectors or {}
@@ -293,7 +315,10 @@ def resolve_audience(selectors, *, channel=OutboundMessage.CHANNEL_SMS):
         )
         for group in groups:
             for member in group.members.all():
-                add(member.phone, member.customer, member.name, "groups")
+                customer = member.customer
+                if customer and normalize_phone(customer.phone) != normalize_phone(member.phone):
+                    customer = None
+                add(member.phone, customer, member.name, "groups")
 
     if category_ids:
         selected_categories = list(ProductCategory.objects.filter(pk__in=category_ids))
@@ -335,9 +360,11 @@ def resolve_audience(selectors, *, channel=OutboundMessage.CHANNEL_SMS):
     # before consent checks so an unlinked group row cannot bypass a known revocation.
     missing_customer_phones = [phone for phone, item in candidates.items() if not item["customer"]]
     if missing_customer_phones:
-        for customer in Customer.objects.filter(is_active=True, phone__in=missing_customer_phones):
-            candidates[customer.phone]["customer"] = customer
-            candidates[customer.phone]["name"] = candidates[customer.phone]["name"] or customer.name
+        for phone, matching in customers_by_normalized_phone(missing_customer_phones).items():
+            if len(matching) == 1:
+                customer = matching[0]
+                candidates[phone]["customer"] = customer
+                candidates[phone]["name"] = candidates[phone]["name"] or customer.name
 
     customer_ids_for_check = [item["customer"].pk for item in candidates.values() if item["customer"]]
     consent_by_customer = dict(

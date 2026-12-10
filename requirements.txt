@@ -9,6 +9,7 @@ django-cors-headers
 djangorestframework-simplejwt
 google-auth[requests]
 jdatetime
+geoip2>=5.4,<6
 django-mptt
 Pillow>=13.0.0,<14
 bleach

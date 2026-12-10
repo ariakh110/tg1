@@ -2,6 +2,7 @@ import csv
 import hashlib
 import io
 import json
+import logging
 import math
 import urllib.error
 import urllib.parse
@@ -32,6 +33,7 @@ METALS_DEV_ENDPOINT = "https://api.metals.dev/v1/latest"
 METALS_DEV_SOURCE_URL = "https://metals.dev/"
 MAX_RESPONSE_BYTES = 10 * 1024 * 1024
 MAX_IME_WINDOW_DAYS = 31
+logger = logging.getLogger(__name__)
 
 STEEL_GROUPS = {
     "میلگرد": ("میلگرد", "rebar"),
@@ -337,6 +339,7 @@ def sync_ime_market(from_jalali=None, to_jalali=None):
         _sync_state_error(state, exc)
         if isinstance(exc, MarketSyncError):
             raise
+        logger.warning("IME history could not process official report: %s", type(exc).__name__)
         raise MarketSyncError("همگام‌سازی بورس کالا ناموفق بود.") from exc
 
 

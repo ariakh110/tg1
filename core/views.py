@@ -6,9 +6,10 @@ from .models import SiteSettings
 from rest_framework.parsers import JSONParser
 from rest_framework import views, status
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny, IsAdminUser
+from rest_framework.permissions import AllowAny
 from rest_framework.exceptions import ValidationError
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from accounts.device_sessions import DeviceJWTAuthentication
+from accounts.permissions import IsUnscopedStaff
 
 
 
@@ -46,12 +47,12 @@ class ContactAPIView(views.APIView):
 class SiteSettingsAPIView(views.APIView):
     """تنظیمات سایت: GET عمومی، PATCH فقط ادمین."""
 
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [DeviceJWTAuthentication]
 
     def get_permissions(self):
         if self.request.method == "GET":
             return [AllowAny()]
-        return [IsAdminUser()]
+        return [IsUnscopedStaff()]
 
     def get(self, request):
         return Response(SiteSettingsSerializer(SiteSettings.load()).data)
@@ -153,12 +154,15 @@ class SiteSettingsAPIView(views.APIView):
             obj.footer_scripts = str(footer_scripts)
 
         sections = data.get("sections") or {}
+        if not isinstance(sections, dict) or ("trailers" in sections and type(sections["trailers"]) is not bool):
+            raise ValidationError({"sections": "وضعیت بخش تریلر باید روشن یا خاموش باشد."})
         field_map = {
             "marketplace": "marketplace_enabled",
             "featured_loads": "featured_loads_enabled",
             "export": "export_enabled",
             "offers": "offers_enabled",
             "blog": "blog_enabled",
+            "trailers": "trailers_enabled",
         }
         for key, field in field_map.items():
             if key in sections:

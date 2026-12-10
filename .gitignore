@@ -25,6 +25,7 @@ Thumbs.db
 db.local.sqlite3
 db.local.sqlite3-*
 media-local/
+/media/kyc_docs/
 
 # Local engineering checkpoints and lock files
 .engineering-state/

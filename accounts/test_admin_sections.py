@@ -31,7 +31,7 @@ class MarketerSectionAccessTests(APITestCase):
     def test_marketer_sections_are_limited(self):
         self.assertEqual(
             effective_admin_sections(self.marketer),
-            {"crm", "crm-followups", "crm-funnel", "messaging", "assistant", "direct-sales"},
+            set(),
         )
 
     def test_inactive_marketer_has_no_sections(self):
@@ -50,20 +50,20 @@ class MarketerSectionAccessTests(APITestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(
             res.data["admin_sections"],
-            ["direct-sales", "crm", "crm-followups", "crm-funnel", "messaging", "assistant"],
+            [],
         )
 
     # --- allowed sections work ---
-    def test_marketer_can_access_crm_sections(self):
+    def test_marketer_cannot_access_global_crm_sections(self):
         self.client.force_authenticate(self.marketer)
-        self.assertEqual(self.client.get("/api/crm/customers/").status_code, 200)
-        self.assertEqual(self.client.get("/api/crm/customers/funnel/").status_code, 200)
-        self.assertEqual(self.client.get("/api/crm/activities/follow_ups/").status_code, 200)
-        self.assertEqual(self.client.get("/api/messaging/groups/").status_code, 200)
+        self.assertEqual(self.client.get("/api/crm/customers/").status_code, 403)
+        self.assertEqual(self.client.get("/api/crm/customers/funnel/").status_code, 403)
+        self.assertEqual(self.client.get("/api/crm/activities/follow_ups/").status_code, 403)
+        self.assertEqual(self.client.get("/api/messaging/groups/").status_code, 403)
 
-    def test_marketer_can_access_assistant(self):
+    def test_marketer_cannot_access_admin_assistant(self):
         self.client.force_authenticate(self.marketer)
-        self.assertEqual(self.client.get("/api/assistant/admin/inquiries/").status_code, 200)
+        self.assertEqual(self.client.get("/api/assistant/admin/inquiries/").status_code, 403)
 
     # --- forbidden sections are blocked server-side ---
     def test_marketer_denied_users_admin(self):

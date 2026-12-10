@@ -15,6 +15,7 @@ from .models import (
 
 
 class MessagingSettingsSerializer(serializers.ModelSerializer):
+    crm_contact_card_default_text = serializers.SerializerMethodField()
     market_google_relay_key = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=64)
     market_google_relay_configured = serializers.SerializerMethodField()
     market_telegram_bot_token = serializers.CharField(write_only=True, required=False, allow_blank=True)
@@ -43,6 +44,7 @@ class MessagingSettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = MessagingSettings
         fields = (
+            "crm_contact_card_text", "crm_contact_card_default_text",
             "sms_enabled", "provider", "kavenegar_api_key", "sender",
             "default_template", "purchase_template", "daily_send_cap",
             "login_otp_template", "purchase_inquiry_otp_template",
@@ -62,6 +64,11 @@ class MessagingSettingsSerializer(serializers.ModelSerializer):
             "market_google_relay_key", "market_google_relay_configured", "market_google_relay_last_poll_at",
         )
         read_only_fields = ("webhook_secret", "updated_at", "market_google_relay_last_poll_at")
+
+    def get_crm_contact_card_default_text(self, obj):
+        from customers.contact_cards import DEFAULT_CARD_TEXT
+
+        return DEFAULT_CARD_TEXT
 
     def get_market_google_relay_configured(self, obj):
         return bool(obj.market_google_relay_key_hash)

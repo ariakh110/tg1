@@ -13,9 +13,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import RoleCode, UserRole
+from accounts.models import RoleCode, SCOPED_CRM_ROLES, UserRole
 from accounts.permissions import IsAdminOrActiveAdminRole, IsFullAdminUser
 
+from .access import customer_scope as _customer_scope, effective_mobile_role
+from .contact_cards import (
+    ContactCardSerializer, cancel_reviewed_card, card_data, card_history, create_card, destination_exists, release_reviewed_card,
+)
 from .models import (
     CrmFollowUp,
     CrmCustomerMobilePreference,
@@ -33,32 +37,6 @@ from .services import normalize_phone
 
 MOBILE_CRM_ROLES = (RoleCode.ADMIN, RoleCode.MARKETER, RoleCode.CRM_SALES)
 POLICY_LOCKED_ROLES = (RoleCode.BUYER, RoleCode.SELLER)
-
-
-def effective_mobile_role(user):
-    if not user or not user.is_authenticated or not user.is_active:
-        return None
-    if user.is_superuser:
-        return RoleCode.ADMIN
-    roles = set(UserRole.objects.filter(user=user, is_active=True).values_list("role", flat=True))
-    # CRM_SALES is deliberately the least-privilege choice when a user has
-    # multiple active roles, including Django staff access.
-    if RoleCode.CRM_SALES in roles:
-        return RoleCode.CRM_SALES
-    if user.is_staff or RoleCode.ADMIN in roles:
-        return RoleCode.ADMIN
-    for role in (RoleCode.MARKETER,):
-        if role in roles:
-            return role
-    return None
-
-
-def _customer_scope(user, role_code=None):
-    role_code = role_code or effective_mobile_role(user)
-    customers = Customer.objects.all()
-    if role_code == RoleCode.CRM_SALES:
-        customers = customers.filter(assigned_to=user)
-    return customers
 
 
 def _ensure_policy(role_code):
@@ -143,11 +121,35 @@ class MobileCustomerListView(MobileRoleAPIView):
                 Q(name__icontains=query)
                 | Q(phone__icontains=query)
                 | Q(company__icontains=query)
+                | Q(province__icontains=query)
+                | Q(city__icontains=query)
+                | Q(business_sector__icontains=query)
             )
         paginator = self.Pagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
         rows = [self._summary(customer) for customer in page]
         return paginator.get_paginated_response(rows)
+
+    @transaction.atomic
+    def post(self, request):
+        serializer = CustomerProfileSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        phone = _valid_iranian_mobile(request.data.get("phone", ""))
+        if not phone or not serializer.validated_data.get("name"):
+            raise serializers.ValidationError({"detail": "نام و شمارهٔ موبایل معتبر لازم است."})
+        if destination_exists({phone}):
+            raise serializers.ValidationError({"detail": "ثبت این شماره ممکن نیست. از مدیر CRM بخواهید بررسی کند."})
+        customer, created = Customer.objects.get_or_create(
+            phone=phone,
+            defaults={**serializer.validated_data, "assigned_to": request.user, "created_by": request.user,
+                      "source": Customer.SOURCE_OTHER},
+        )
+        if not created:
+            raise serializers.ValidationError({"detail": "ثبت این شماره ممکن نیست. از مدیر CRM بخواهید بررسی کند."})
+        CustomerAssignmentHistory.objects.create(
+            customer=customer, assignee=request.user, changed_by=request.user, reason="ثبت مشتری توسط کارشناس CRM",
+        )
+        return Response(self._summary(customer), status=status.HTTP_201_CREATED)
 
     @staticmethod
     def _summary(customer):
@@ -158,7 +160,9 @@ class MobileCustomerListView(MobileRoleAPIView):
             "company": customer.company,
             "job_title": customer.job_title,
             "decision_role": customer.decision_role,
+            "province": customer.province,
             "city": customer.city,
+            "business_sector": customer.business_sector,
             "stage": customer.stage,
             "stage_display": customer.get_stage_display(),
             "balance": customer.balance,
@@ -193,19 +197,20 @@ class MobileCustomerDetailView(MobileRoleAPIView):
         mobile_preferences = CrmCustomerMobilePreference.objects.filter(
             customer=customer, user=request.user
         ).first()
-        own_only = self.role_code == RoleCode.CRM_SALES
+        own_only = self.role_code in SCOPED_CRM_ROLES
         transactions = customer.transactions.order_by("-occurred_at", "-created_at", "-id")[:100]
         activities = customer.activities.select_related("created_by").order_by("-occurred_at", "-id")[:100]
         tasks = customer.crm_tasks.select_related("owner", "customer").order_by("due_at", "created_at", "id")
         follow_ups = customer.crm_follow_ups.select_related("owner", "customer").order_by("due_at", "created_at", "id")
         opportunities = customer.opportunities.select_related("owner", "customer").order_by("-updated_at", "-id")
+        if self.role_code == RoleCode.MARKETER:
+            activities = customer.activities.filter(created_by=request.user).order_by("-occurred_at", "-id")[:100]
         if own_only:
             tasks = tasks.filter(owner=request.user)
             follow_ups = follow_ups.filter(owner=request.user)
             opportunities = opportunities.filter(owner=request.user)
         return Response({
             **MobileCustomerListView._summary(customer),
-            "province": customer.province,
             "note": customer.note,
             "source": customer.source,
             "mobile_links": {
@@ -214,6 +219,7 @@ class MobileCustomerDetailView(MobileRoleAPIView):
             },
             "created_at": customer.created_at,
             "updated_at": customer.updated_at,
+            "contact_cards": card_history(customer, request.user),
             "transactions": [self._transaction(row) for row in transactions],
             "activities": [self._activity(row) for row in activities],
             "tasks": [self._task(row) for row in tasks],
@@ -300,9 +306,7 @@ class MobileCustomerDetailView(MobileRoleAPIView):
 
 class MobileWorkView(MobileRoleAPIView):
     def get(self, request):
-        customer_filter = Customer.objects.all()
-        if self.role_code == RoleCode.CRM_SALES:
-            customer_filter = customer_filter.filter(assigned_to=request.user)
+        customer_filter = _customer_scope(request.user, self.role_code)
         owned_work_scope = Q(customer__isnull=True) | Q(customer__in=customer_filter)
         tasks = CrmTask.objects.filter(
             owner=request.user, status=CrmTask.STATUS_OPEN
@@ -344,7 +348,7 @@ class MobileTaskCreateView(MobileRoleAPIView):
                 pk=data["opportunity_id"], customer=customer
             ).first()
             if not opportunity or (
-                self.role_code == RoleCode.CRM_SALES and opportunity.owner_id != request.user.pk
+                self.role_code in SCOPED_CRM_ROLES and opportunity.owner_id != request.user.pk
             ):
                 raise NotFound()
         task = CrmTask.objects.create(
@@ -362,9 +366,7 @@ class MobileTaskCreateView(MobileRoleAPIView):
 
 class MobileTaskActionView(MobileRoleAPIView):
     def post(self, request, pk, action_name):
-        customer_filter = Customer.objects.all()
-        if self.role_code == RoleCode.CRM_SALES:
-            customer_filter = customer_filter.filter(assigned_to=request.user)
+        customer_filter = _customer_scope(request.user, self.role_code)
         task = get_object_or_404(
             CrmTask.objects.filter(owner=request.user)
             .filter(Q(customer__isnull=True) | Q(customer__in=customer_filter)),
@@ -549,6 +551,7 @@ class MobileCallCaptureSerializer(serializers.Serializer):
     phone = serializers.CharField(max_length=32, required=False, allow_blank=True, default="")
     customer_id = serializers.IntegerField(required=False, allow_null=True)
     customer_profile = CustomerProfileSerializer(required=False, partial=True)
+    contact_card = ContactCardSerializer(required=False)
     direction = serializers.ChoiceField(choices=CrmMobileCallCapture.DIRECTION_CHOICES)
     outcome = serializers.CharField(max_length=32, required=False, allow_blank=True, default="other")
     duration_seconds = serializers.IntegerField(min_value=0, required=False, allow_null=True)
@@ -637,10 +640,14 @@ def _capture_response(capture, replayed=False):
         "received_at": capture.received_at,
         "replayed": replayed,
     }
-    if capture.status == CrmMobileCallCapture.STATUS_LINKED and capture.customer_id:
+    can_view = not capture.customer_id or _customer_scope(capture.actor).filter(pk=capture.customer_id).exists()
+    if can_view and capture.status == CrmMobileCallCapture.STATUS_LINKED and capture.customer_id:
         data["customer_id"] = capture.customer_id
         data["activity_id"] = capture.activity_id
         data["task_id"] = capture.task_id
+    card = getattr(capture, "contact_card", None)
+    if card and can_view:
+        data["contact_card"] = card_data(card)
     return data
 
 
@@ -666,6 +673,9 @@ class MobileCallCaptureView(MobileRoleAPIView):
         revision = _consent_revision(policy, data["policy_revision"], data["consented_at"])
         phone = _valid_iranian_mobile(data.get("phone", "")) or (data.get("phone", "")[:32])
         profile = data.get("customer_profile", {})
+        contact_card = data.get("contact_card")
+        if contact_card and data.get("outcome") != "answered":
+            raise serializers.ValidationError({"contact_card": "ارسال کارت فقط برای تماس پاسخ‌داده‌شده مجاز است."})
         with transaction.atomic():
             capture, created = CrmMobileCallCapture.objects.get_or_create(
                 event_uuid=event_uuid,
@@ -701,8 +711,8 @@ class MobileCallCaptureView(MobileRoleAPIView):
                 existing_customer = Customer.objects.filter(phone=normalized).first()
                 if existing_customer:
                     customer = scoped.filter(pk=existing_customer.pk).first()
-                else:
-                    assignee = request.user if self.role_code == RoleCode.CRM_SALES else None
+                elif not destination_exists({normalized}):
+                    assignee = request.user if self.role_code in SCOPED_CRM_ROLES else None
                     customer, created_customer = Customer.objects.get_or_create(
                         phone=normalized,
                         defaults={
@@ -735,6 +745,8 @@ class MobileCallCaptureView(MobileRoleAPIView):
                     }
                     CustomerProfileSerializer().update(customer, fields_to_fill)
                 _materialize_capture(capture, customer, request.user)
+            if contact_card:
+                create_card(key=f"mobile:{event_uuid}", actor=request.user, payload=contact_card, customer=customer, capture=capture)
         return Response(_capture_response(capture), status=status.HTTP_201_CREATED)
 
 
@@ -836,7 +848,7 @@ class MobileReviewResolveView(APIView):
         User = get_user_model()
         assignee = User.objects.filter(
             pk=data["assignee_id"], is_active=True,
-            roles__role=RoleCode.CRM_SALES, roles__is_active=True,
+            roles__role__in=SCOPED_CRM_ROLES, roles__is_active=True,
         ).distinct().first()
         if not assignee:
             raise serializers.ValidationError({"assignee_id": "کارشناس CRM فعال پیدا نشد."})
@@ -876,6 +888,7 @@ class MobileReviewResolveView(APIView):
                 customer = get_object_or_404(Customer.objects.select_for_update(), pk=customer_id)
                 _add_customer_assignment(customer, assignee, request.user, "اتصال تماس موبایل بررسی‌شده")
             _materialize_capture(capture, customer, assignee)
+            release_reviewed_card(capture, customer)
             capture.resolved_by = request.user
             capture.resolved_at = timezone.now()
             capture.save(update_fields=["resolved_by", "resolved_at"])
@@ -893,6 +906,7 @@ class MobileReviewRejectView(APIView):
                 event_uuid=event_uuid,
                 status=CrmMobileCallCapture.STATUS_PENDING_REVIEW,
             )
+            cancel_reviewed_card(capture)
             capture.phone = ""
             capture.customer_profile = {}
             capture.direction = ""

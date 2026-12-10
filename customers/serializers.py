@@ -15,7 +15,7 @@ from .models import (
     CustomerTransaction,
 )
 from .services import normalize_phone
-from accounts.models import RoleCode
+from accounts.models import SCOPED_CRM_ROLES
 
 
 class CustomerActivitySerializer(serializers.ModelSerializer):
@@ -103,7 +103,7 @@ class CustomerTransactionSerializer(serializers.ModelSerializer):
 class CustomerProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = Customer
-        fields = ("name", "company", "job_title", "decision_role")
+        fields = ("name", "company", "job_title", "decision_role", "province", "city", "business_sector", "note")
         extra_kwargs = {"name": {"required": False}}
 
     def update(self, instance, validated_data):
@@ -140,6 +140,7 @@ class CustomerSerializer(serializers.ModelSerializer):
             "company",
             "job_title",
             "decision_role",
+            "business_sector",
             "city",
             "province",
             "note",
@@ -219,7 +220,7 @@ class CustomerAssignmentSerializer(serializers.Serializer):
         eligible = user_model.objects.filter(
             pk=value,
             is_active=True,
-            roles__role=RoleCode.CRM_SALES,
+            roles__role__in=SCOPED_CRM_ROLES,
             roles__is_active=True,
         ).distinct()
         if not eligible.exists():

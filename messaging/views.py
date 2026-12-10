@@ -1,3 +1,4 @@
+import hashlib
 import re
 
 from django_filters.rest_framework import DjangoFilterBackend
@@ -5,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import Count
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -13,7 +15,9 @@ from accounts.permissions import IsAdminOrActiveAdminRole, IsFullAdminUser
 from customers.models import CrmContactChannel, Customer
 
 from . import service
+from .group_consent import GroupBaleConsentSerializer, record_group_bale_consent
 from .models import BaleUserBinding, MessagingContactGroup, MessagingSettings, OutboundMessage
+from .sms_receipts import kavenegar_messages, record_sms_status
 from .serializers import (
     BaleUserBindingSerializer,
     MessagingContactGroupDetailSerializer,
@@ -25,21 +29,6 @@ from .serializers import (
 MAX_BODY_LEN = 900  # سقفِ کاوه‌نگار برای کلِ متنِ پیامک
 MAX_SMS_CAMPAIGN_RECIPIENTS = 2000
 MAX_BALE_CAMPAIGN_RECIPIENTS = 200
-
-# نگاشتِ کدِ عددیِ وضعیتِ کاوه‌نگار به وضعیتِ داخلیِ ما (جدولِ وضعیتِ پیامک‌ها).
-KAVENEGAR_STATUS_MAP = {
-    1: OutboundMessage.STATUS_QUEUED,    # در صف ارسال
-    2: OutboundMessage.STATUS_QUEUED,    # زمان‌بندی‌شده
-    4: OutboundMessage.STATUS_SENT,      # ارسال به مخابرات
-    5: OutboundMessage.STATUS_SENT,      # ارسال به مخابرات
-    6: OutboundMessage.STATUS_FAILED,    # خطا در ارسال
-    10: OutboundMessage.STATUS_DELIVERED,  # رسیده به گیرنده
-    11: OutboundMessage.STATUS_FAILED,   # نرسیده به گیرنده
-    13: OutboundMessage.STATUS_FAILED,   # لغو شده
-    14: OutboundMessage.STATUS_FAILED,   # بلاک‌شده
-    100: OutboundMessage.STATUS_FAILED,  # شناسهٔ نامعتبر
-}
-
 
 def _crm_customer_for_phone(raw_phone):
     normalized = service.normalize_phone(raw_phone)
@@ -127,6 +116,40 @@ class MessagingSendView(APIView):
         return Response(OutboundMessageSerializer(msg).data, status=status.HTTP_201_CREATED)
 
 
+def _campaign_audience(data, channel):
+    audience = service.resolve_audience(data, channel=channel)
+    limit = MAX_BALE_CAMPAIGN_RECIPIENTS if channel == OutboundMessage.CHANNEL_BALE else MAX_SMS_CAMPAIGN_RECIPIENTS
+    audience["campaign_limit"] = limit
+    if "batch" not in data:
+        return audience
+
+    batch = data["batch"]
+    if channel != OutboundMessage.CHANNEL_BALE or type(batch) is not int or batch < 1:
+        raise ValidationError({"batch": "شماره نوبت ارسال بله معتبر نیست."})
+    total = audience["valid_count"]
+    batch_count = max(1, (total + limit - 1) // limit)
+    if batch > batch_count:
+        raise ValidationError({"batch": "این نوبت دیگر وجود ندارد. دوباره پیش‌نمایش بگیرید."})
+
+    full_hash = audience["audience_hash"]
+    recipients = sorted(audience["recipients"], key=lambda item: item["phone"])
+    recipients = recipients[(batch - 1) * limit:batch * limit]
+    return {
+        **audience,
+        "eligible_count": total,
+        "campaign_hash": full_hash,
+        "batch": batch,
+        "batch_count": batch_count,
+        "valid_count": len(recipients),
+        "recipients": recipients,
+        "audience_hash": hashlib.sha256(f"{full_hash}|batch:{batch}".encode()).hexdigest(),
+        "sample": [
+            {"customer_id": item["customer"].pk, "name": item["name"], "phone": item["phone"], "sources": item["sources"]}
+            for item in recipients[:10]
+        ],
+    }
+
+
 class MessagingAudiencePreviewView(APIView):
     """Resolve a campaign audience without sending or creating outbound logs."""
 
@@ -138,7 +161,7 @@ class MessagingAudiencePreviewView(APIView):
         channel = str(data.get("channel", OutboundMessage.CHANNEL_SMS)).strip() or OutboundMessage.CHANNEL_SMS
         if channel not in (OutboundMessage.CHANNEL_SMS, OutboundMessage.CHANNEL_BALE):
             return Response({"detail": "کانال ارسال نامعتبر است."}, status=status.HTTP_400_BAD_REQUEST)
-        audience = service.resolve_audience(data, channel=channel)
+        audience = _campaign_audience(data, channel)
         if not audience["selector_count"]:
             return Response(
                 {"detail": "حداقل یک مشتری، گروه، دسته محصول یا فیلتر مخاطب انتخاب کنید."},
@@ -165,7 +188,7 @@ class MessagingBulkSendView(APIView):
         channel = str(data.get("channel", OutboundMessage.CHANNEL_SMS)).strip() or OutboundMessage.CHANNEL_SMS
         if channel not in (OutboundMessage.CHANNEL_SMS, OutboundMessage.CHANNEL_BALE):
             return Response({"detail": "کانال ارسال نامعتبر است."}, status=status.HTTP_400_BAD_REQUEST)
-        audience = service.resolve_audience(data, channel=channel)
+        audience = _campaign_audience(data, channel)
         if not audience["selector_count"]:
             return Response(
                 {"detail": "حداقل یک مشتری، گروه، دسته محصول یا فیلتر مخاطب انتخاب کنید."},
@@ -200,22 +223,24 @@ class MessagingBulkSendView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        tag = str(data.get("kavenegar_tag") or "").strip()
-        if not tag:
-            group_ids = data.get("group_ids") or []
-            group_tags = list(
-                MessagingContactGroup.objects.filter(pk__in=group_ids, is_active=True)
-                .exclude(kavenegar_tag="")
-                .values_list("kavenegar_tag", flat=True)
-                .distinct()
-            )
-            if len(group_tags) == 1:
-                tag = group_tags[0]
-        if tag and not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", tag):
-            return Response(
-                {"detail": "تگ کاوه‌نگار فقط می‌تواند شامل حروف انگلیسی، عدد، خط تیره و زیرخط باشد."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        tag = ""
+        if channel == OutboundMessage.CHANNEL_SMS:
+            tag = str(data.get("kavenegar_tag") or "").strip()
+            if not tag:
+                group_ids = data.get("group_ids") or []
+                group_tags = list(
+                    MessagingContactGroup.objects.filter(pk__in=group_ids, is_active=True)
+                    .exclude(kavenegar_tag="")
+                    .values_list("kavenegar_tag", flat=True)
+                    .distinct()
+                )
+                if len(group_tags) == 1:
+                    tag = group_tags[0]
+            if tag and not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", tag):
+                return Response(
+                    {"detail": "تگ کاوه‌نگار فقط می‌تواند شامل حروف انگلیسی، عدد، خط تیره و زیرخط باشد."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         summary = service.send_bulk_recipients(
             audience["recipients"],
             message,
@@ -253,6 +278,15 @@ class MessagingContactGroupViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
+
+    @action(detail=True, methods=["post"], url_path="bale-consent", permission_classes=[IsFullAdminUser])
+    def bale_consent(self, request, pk=None):
+        group = self.get_object()
+        if not group.is_active:
+            raise ValidationError({"detail": "گروه غیرفعال است."})
+        payload = GroupBaleConsentSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        return Response(record_group_bale_consent(group, actor=request.user, **payload.validated_data))
 
     @action(detail=True, methods=["post"], url_path="replace-members")
     def replace_members(self, request, pk=None):
@@ -364,12 +398,8 @@ class KavenegarStatusWebhook(_KavenegarWebhook):
         mid = str(p.get("messageid") or p.get("messageId") or "").strip()
         raw_status = p.get("status")
         if mid and raw_status not in (None, ""):
-            try:
-                mapped = KAVENEGAR_STATUS_MAP.get(int(raw_status))
-            except (TypeError, ValueError):
-                mapped = None
-            if mapped:
-                OutboundMessage.objects.filter(provider_message_id=mid).update(status=mapped)
+            for sms in kavenegar_messages().filter(provider_message_id=mid).only("pk"):
+                record_sms_status(sms.pk, raw_status)
         return Response({"ok": True})
 
 

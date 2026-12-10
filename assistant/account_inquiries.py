@@ -9,7 +9,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.authentication import JWTAuthentication
+from accounts.device_sessions import DeviceJWTAuthentication
 
 from accounts.models import PhoneLoginIdentity, Profile
 from customers.services import normalize_phone
@@ -43,7 +43,7 @@ class AccountInquiryInput(serializers.Serializer):
 
 
 class AccountView(APIView):
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [DeviceJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
 

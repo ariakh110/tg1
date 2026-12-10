@@ -7,16 +7,20 @@ from django.db.models import Count, F, Min, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework.exceptions import PermissionDenied
 from rest_framework import filters, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import RoleCode
-from accounts.permissions import IsAdminOrActiveAdminRole
+from accounts.models import SCOPED_CRM_ROLES
+from accounts.permissions import IsAdminOrActiveAdminRole, IsFullAdminUser
 
 from .automation import _single_active_sales_owner, process_automation_run
+from .contact_cards import ContactCardSerializer, card_data, create_card
+from .contact_phones import CustomerPhonesSerializer
+from .models import CrmContactCardRequest
 from .models import (
     CrmAutomationRun,
     CrmContactChannel,
@@ -67,7 +71,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
     pagination_class = CrmCustomerPagination
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ["stage", "source", "is_active", "product_interests"]
-    search_fields = ["name", "phone", "company", "city"]
+    search_fields = ["name", "phone", "company", "city", "province", "business_sector"]
     ordering_fields = ["updated_at", "created_at", "name", "next_follow_up_at"]
     ordering = ["-updated_at"]
 
@@ -111,8 +115,28 @@ class CustomerViewSet(viewsets.ModelViewSet):
             serializer.save()
         return Response(serializer.data)
 
+    # پرونده را در محدودهٔ دسترسی کاربر پیدا می‌کند و برای ذخیرهٔ هم‌زمان شماره‌ها و وضعیت رضایت، ردیف مشتری را در تراکنش قفل می‌کند.
+    @action(detail=True, methods=["patch"], url_path="phones")
+    def phones(self, request, pk=None):
+        customer_id = self.get_object().pk
+        try:
+            with transaction.atomic():
+                customer = get_object_or_404(Customer.objects.select_for_update(), pk=customer_id)
+                serializer = CustomerPhonesSerializer(customer, data=request.data, context={"request": request})
+                serializer.is_valid(raise_exception=True)
+                serializer.save()
+        except IntegrityError:
+            raise serializers.ValidationError({"phone": "این موبایل قبلاً در پروندهٔ دیگری ثبت شده است."})
+        return Response({
+            "phone": customer.phone,
+            "extra_phones": customer.extra_phones,
+            "contact_channels": CrmContactChannelSerializer(customer.contact_channels.all(), many=True).data,
+        })
+
     @action(detail=True, methods=["post"], url_path="assign")
     def assign(self, request, pk=None):
+        if not IsFullAdminUser().has_permission(request, self):
+            raise PermissionDenied()
         payload = CustomerAssignmentSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         User = get_user_model()
@@ -138,7 +162,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
     def sales_assignees(self, request):
         User = get_user_model()
         users = User.objects.filter(
-            is_active=True, roles__role=RoleCode.CRM_SALES, roles__is_active=True
+            is_active=True, roles__role__in=SCOPED_CRM_ROLES, roles__is_active=True
         ).distinct().order_by("first_name", "last_name", "username")
         return Response([
             {"id": user.pk, "name": (user.get_full_name() or "").strip() or user.get_username()}
@@ -386,6 +410,7 @@ def _sync_activity_follow_up(activity, actor=None):
 
 class CrmPhoneIntakeSerializer(serializers.Serializer):
     request_key = serializers.UUIDField()
+    contact_card = ContactCardSerializer(required=False)
     phone = serializers.CharField(max_length=40)
     name = serializers.CharField(max_length=160, required=False, allow_blank=True, default="")
     company = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
@@ -428,7 +453,7 @@ class CrmPhoneIntakeView(APIView):
     admin_sections = ("crm", "crm-sales", "crm-followups")
 
     @staticmethod
-    def _response(task, *, activity=None, customer_created=False, replayed=False):
+    def _response(task, *, activity=None, customer_created=False, replayed=False, contact_card=None):
         task = CrmTask.objects.select_related("customer", "opportunity").get(pk=task.pk)
         customer = task.customer
         opportunity = task.opportunity
@@ -439,6 +464,7 @@ class CrmPhoneIntakeView(APIView):
             "customer_created": customer_created,
             "customer": {"id": customer.pk, "name": customer.name, "phone": customer.phone},
             "activity": {"id": activity.pk} if activity else None,
+            **({"contact_card": card_data(contact_card)} if contact_card else {}),
             "opportunity": (
                 {
                     "id": opportunity.pk,
@@ -452,15 +478,20 @@ class CrmPhoneIntakeView(APIView):
             "task": CrmTaskSerializer(task).data,
         }
 
+    def _replay(self, request, task, key):
+        card = CrmContactCardRequest.objects.filter(key=key, actor=request.user, customer=task.customer).first()
+        return Response(self._response(task, replayed=True, contact_card=card), status=status.HTTP_200_OK)
+
     def post(self, request):
         payload = CrmPhoneIntakeSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         data = payload.validated_data
         request_key = f"phone-intake:{data['request_key']}"
+        card_key = f"call:{data['request_key']}"
 
         existing_task = CrmTask.objects.filter(idempotency_key=request_key).first()
         if existing_task:
-            return Response(self._response(existing_task, replayed=True), status=status.HTTP_200_OK)
+            return self._replay(request, existing_task, card_key)
 
         actor = request.user if request.user.is_authenticated else None
         owner = _single_active_sales_owner()
@@ -468,7 +499,7 @@ class CrmPhoneIntakeView(APIView):
             with transaction.atomic():
                 existing_task = CrmTask.objects.filter(idempotency_key=request_key).first()
                 if existing_task:
-                    return Response(self._response(existing_task, replayed=True), status=status.HTTP_200_OK)
+                    return self._replay(request, existing_task, card_key)
 
                 customer, customer_created = Customer.objects.get_or_create(
                     phone=data["phone"],
@@ -483,6 +514,8 @@ class CrmPhoneIntakeView(APIView):
                 if customer_created and not customer.name:
                     raise serializers.ValidationError({"name": "برای مشتری تازه، نام را وارد کنید."})
 
+                if data.get("contact_card") and not customer_created:
+                    customer = Customer.objects.select_for_update().get(pk=customer.pk)
                 opportunity = None
                 if data.get("opportunity"):
                     opportunity = CrmOpportunity.objects.select_for_update().get(pk=data["opportunity"].pk)
@@ -537,8 +570,13 @@ class CrmPhoneIntakeView(APIView):
                     idempotency_key=request_key,
                     created_by=actor,
                 )
+                card = None
+                if data.get("contact_card"):
+                    card = create_card(
+                        key=card_key, actor=actor, payload=data["contact_card"], customer=customer,
+                    )
                 response = self._response(
-                    task, activity=activity, customer_created=customer_created, replayed=False
+                    task, activity=activity, customer_created=customer_created, replayed=False, contact_card=card,
                 )
             return Response(response, status=status.HTTP_201_CREATED)
         except IntegrityError:
@@ -547,7 +585,7 @@ class CrmPhoneIntakeView(APIView):
             existing_task = CrmTask.objects.filter(idempotency_key=request_key).first()
             if not existing_task:
                 raise
-            return Response(self._response(existing_task, replayed=True), status=status.HTTP_200_OK)
+            return self._replay(request, existing_task, card_key)
 
 
 class CrmTaskViewSet(viewsets.ModelViewSet):

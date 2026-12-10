@@ -1,8 +1,11 @@
+from django import forms
 from django.contrib import admin
 
-from accounts.models import RoleCode
+from accounts.models import RoleCode, SCOPED_CRM_ROLES
 
+from .contact_cards import _extra_phone, mobile_number
 from .models import (
+    CrmContactCardTelegramBinding,
     CrmOpportunity,
     CrmOpportunityStageHistory,
     CrmSyncEvent,
@@ -16,7 +19,7 @@ def _crm_sales_only(user):
     return bool(
         user.is_authenticated
         and not user.is_superuser
-        and user.roles.filter(role=RoleCode.CRM_SALES, is_active=True).exists()
+        and user.roles.filter(role__in=SCOPED_CRM_ROLES, is_active=True).exists()
     )
 
 
@@ -149,3 +152,46 @@ class CrmSyncEventAdmin(CrmAdminRoleGuard, admin.ModelAdmin):
         "created_at",
         "updated_at",
     )
+
+
+class ContactCardTelegramBindingForm(forms.ModelForm):
+    class Meta:
+        model = CrmContactCardTelegramBinding
+        fields = ("customer", "phone", "chat_id", "is_active")
+
+    def clean(self):
+        data = super().clean()
+        customer = data.get("customer")
+        phone = mobile_number(data.get("phone"))
+        chat_id = data.get("chat_id")
+        if not phone or customer and phone not in {
+            mobile_number(customer.phone), *(_extra_phone(entry) for entry in customer.extra_phones or []),
+        }:
+            self.add_error("phone", "شماره باید یکی از شماره‌های همین پرونده باشد.")
+        else:
+            data["phone"] = phone
+        if chat_id is not None and not 0 < chat_id < 2**52:
+            self.add_error("chat_id", "شناسهٔ چت خصوصی معتبر نیست.")
+        return data
+
+
+@admin.register(CrmContactCardTelegramBinding)
+class ContactCardTelegramBindingAdmin(admin.ModelAdmin):
+    form = ContactCardTelegramBindingForm
+    list_display = ("customer", "phone", "is_active", "verified_by", "verified_at")
+    readonly_fields = ("verified_by", "verified_at")
+    search_fields = ("phone", "customer__name")
+
+    def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    has_add_permission = has_module_permission
+    has_change_permission = has_view_permission
+    has_delete_permission = has_view_permission
+
+    def save_model(self, request, obj, form, change):
+        obj.verified_by = request.user
+        super().save_model(request, obj, form, change)

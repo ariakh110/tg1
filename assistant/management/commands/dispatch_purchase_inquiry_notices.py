@@ -18,3 +18,11 @@ class Command(BaseCommand):
             logging.getLogger(__name__).exception("CRM due reminder dispatch failed.")
         count = dispatch_inquiry_notices()
         self.stdout.write(f"Processed {count} notice records.")
+
+        from customers.contact_cards import dispatch_contact_cards
+
+        try:
+            count = dispatch_contact_cards()
+            self.stdout.write(f"Processed {count} contact card deliveries.")
+        except Exception:
+            logging.getLogger(__name__).exception("CRM contact card dispatch failed.")

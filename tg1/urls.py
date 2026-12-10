@@ -5,8 +5,7 @@ from django.conf.urls.static import static
 from django.urls import path, include 
 from rest_framework import routers
 from core import views as core_views
-from rest_framework_simplejwt.views import TokenRefreshView
-from accounts.auth_views import ActiveUserTokenObtainPairView
+from accounts.auth_views import ActiveUserTokenObtainPairView, DeviceTokenRefreshView
 from customers.mobile_api import MobileCallCaptureStatusView, MobileCallCaptureView, MobilePolicyView
 from django.conf import settings
 if settings.DEBUG:
@@ -48,7 +47,7 @@ urlpatterns += [
     path("api/v1/", include("sales.urls_v1")),
     path("api/v1/", include("offline_payments.urls")),
     path("api/token/", ActiveUserTokenObtainPairView.as_view(), name="token_obtain_pair"),
-    path("api/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
+    path("api/token/refresh/", DeviceTokenRefreshView.as_view(), name="token_refresh"),
     path("ckeditor5/", include("django_ckeditor_5.urls")),
 
 ]

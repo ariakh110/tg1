@@ -10,8 +10,17 @@ LEGACY_CANONICAL_HOST="${LEGACY_CANONICAL_HOST:-kavex.ir}"
 ORIGIN_IP_HOST="${ORIGIN_IP_HOST:-130.185.75.68}"
 FRONTEND_API_URL="${FRONTEND_API_URL:-$CANONICAL_ORIGIN/api}"
 APP_ROOT="${APP_ROOT:-/srv/tirexa}"
+CRM_MOBILE_ONLY="${CRM_MOBILE_ONLY:-0}"
 if [[ "$TARGET" != "both" && "$TARGET" != "backend" && "$TARGET" != "frontend" ]]; then
   echo "ERROR: target must be one of: both, backend, frontend" >&2
+  exit 2
+fi
+if [[ "$CRM_MOBILE_ONLY" != "0" && "$CRM_MOBILE_ONLY" != "1" ]]; then
+  echo "ERROR: CRM_MOBILE_ONLY must be 0 or 1" >&2
+  exit 2
+fi
+if [[ "$CRM_MOBILE_ONLY" == "1" && "$TARGET" != "backend" ]]; then
+  echo "ERROR: CRM_MOBILE_ONLY=1 is valid only for a backend release" >&2
   exit 2
 fi
 
@@ -144,13 +153,30 @@ load_running_backend_db_environment() {
 cd "$APP_ROOT"
 
 if [[ "$TARGET" == "backend" || "$TARGET" == "both" ]]; then
-  echo "==> Configuring backend domain environment..."
-  configure_backend_domain
+  if [[ "$CRM_MOBILE_ONLY" == "1" ]]; then
+    echo "==> CRM mobile API release: preserving domain settings and scheduled jobs..."
+  else
+    echo "==> Configuring backend domain environment..."
+    configure_backend_domain
+  fi
   echo "==> Extracting backend..."
   tar -xzf backend.tar.gz -C backend
+  if [[ "$CRM_MOBILE_ONLY" != "1" ]]; then
+    echo "==> Normalizing backend deployment helper line endings..."
+    for deploy_helper in \
+      ops/manual_deploy/install_market_timer.sh \
+      ops/manual_deploy/install_inquiry_timer.sh \
+      ops/manual_deploy/install_channel_posts_timer.sh; do
+      if [[ -f "$deploy_helper" ]] && LC_ALL=C grep -q $'\r' "$deploy_helper"; then
+        sed -i 's/\r$//' "$deploy_helper"
+      fi
+    done
+  fi
   echo "==> Running migrations and collectstatic..."
   cd backend
-  bash ops/prepare_media.sh "$APP_ROOT/backend" tirexa-backend
+  if [[ "$CRM_MOBILE_ONLY" != "1" ]]; then
+    bash ops/prepare_media.sh "$APP_ROOT/backend" tirexa-backend
+  fi
   set -a
   # shellcheck disable=SC1091
   source ./.env
@@ -158,27 +184,35 @@ if [[ "$TARGET" == "backend" || "$TARGET" == "both" ]]; then
   load_running_backend_db_environment
   BACKEND_PYTHON="$(resolve_backend_python)"
   echo "==> Backend Python: $BACKEND_PYTHON"
-  echo "==> Installing backend dependencies..."
-  "$BACKEND_PYTHON" -m pip install --disable-pip-version-check -r requirements.txt
-  "$BACKEND_PYTHON" manage.py migrate --noinput
-  bash ops/manual_deploy/seed_farda_sections.sh "$BACKEND_PYTHON"
-  "$BACKEND_PYTHON" manage.py seed_market_price_snapshots
-  if ! "$BACKEND_PYTHON" manage.py sync_external_markets; then
-    echo "WARNING: market sync failed; the last successful data remains available. Check admin market settings." >&2
+  if [[ "$CRM_MOBILE_ONLY" != "1" ]]; then
+    echo "==> Installing backend dependencies..."
+    "$BACKEND_PYTHON" -m pip install --disable-pip-version-check -r requirements.txt
   fi
-  "$BACKEND_PYTHON" manage.py collectstatic --noinput | tail -1
+  "$BACKEND_PYTHON" manage.py migrate --noinput
+  if [[ "$CRM_MOBILE_ONLY" != "1" ]]; then
+    bash ops/manual_deploy/seed_farda_sections.sh "$BACKEND_PYTHON"
+    "$BACKEND_PYTHON" manage.py seed_market_price_snapshots
+    if ! "$BACKEND_PYTHON" manage.py sync_external_markets; then
+      echo "WARNING: market sync failed; the last successful data remains available. Check admin market settings." >&2
+    fi
+  fi
+  if [[ "$CRM_MOBILE_ONLY" != "1" ]]; then
+    "$BACKEND_PYTHON" manage.py collectstatic --noinput | tail -1
+  fi
   cd "$APP_ROOT"
   systemctl restart tirexa-backend
   echo "==> tirexa-backend: $(systemctl is-active tirexa-backend)"
-  bash "$APP_ROOT/backend/ops/manual_deploy/install_market_timer.sh" "$APP_ROOT" "$BACKEND_PYTHON"
-  bash "$APP_ROOT/backend/ops/manual_deploy/install_inquiry_timer.sh" "$APP_ROOT" "$BACKEND_PYTHON"
-  bash "$APP_ROOT/backend/ops/manual_deploy/install_channel_posts_timer.sh" "$APP_ROOT" "$BACKEND_PYTHON"
-  for celery_service in tirexa-celery tirexa-celery-worker tirexa-celery-beat; do
-    if systemctl cat "$celery_service.service" >/dev/null 2>&1; then
-      systemctl restart "$celery_service"
-      echo "==> $celery_service: $(systemctl is-active "$celery_service")"
-    fi
-  done
+  if [[ "$CRM_MOBILE_ONLY" != "1" ]]; then
+    bash "$APP_ROOT/backend/ops/manual_deploy/install_market_timer.sh" "$APP_ROOT" "$BACKEND_PYTHON"
+    bash "$APP_ROOT/backend/ops/manual_deploy/install_inquiry_timer.sh" "$APP_ROOT" "$BACKEND_PYTHON"
+    bash "$APP_ROOT/backend/ops/manual_deploy/install_channel_posts_timer.sh" "$APP_ROOT" "$BACKEND_PYTHON"
+    for celery_service in tirexa-celery tirexa-celery-worker tirexa-celery-beat; do
+      if systemctl cat "$celery_service.service" >/dev/null 2>&1; then
+        systemctl restart "$celery_service"
+        echo "==> $celery_service: $(systemctl is-active "$celery_service")"
+      fi
+    done
+  fi
 fi
 
 if [[ "$TARGET" == "frontend" || "$TARGET" == "both" ]]; then
@@ -216,8 +250,11 @@ echo
 echo "===== SMOKE TESTS ====="
 sleep 3
 LOCAL_CANONICAL_CURL=(
-  curl -k -sS --resolve "$CANONICAL_HOST:443:127.0.0.1"
+  curl -k -sS --http1.1 --resolve "$CANONICAL_HOST:443:127.0.0.1"
 )
+if [[ "$CRM_MOBILE_ONLY" == "1" ]]; then
+  echo "CRM mobile release mode: timers, Celery, market sync, and Nginx configuration were left untouched."
+fi
 "${LOCAL_CANONICAL_CURL[@]}" -o /dev/null -w "home:          %{http_code}\n" \
   "$CANONICAL_ORIGIN/"
 "${LOCAL_CANONICAL_CURL[@]}" -o /dev/null -w "api:           %{http_code}\n" \
@@ -235,32 +272,42 @@ LOCAL_CANONICAL_CURL=(
 "${LOCAL_CANONICAL_CURL[@]}" -o /dev/null -w "admin:         %{http_code}\n" \
   "$CANONICAL_ORIGIN/django-admin/"
 
+if [[ "$CRM_MOBILE_ONLY" == "1" ]]; then
+  MOBILE_AUTH_STATUS="$(
+    "${LOCAL_CANONICAL_CURL[@]}" -o /dev/null -w '%{http_code}' \
+      "$CANONICAL_ORIGIN/api/v1/crm/mobile/me/"
+  )"
+  if [[ "$MOBILE_AUTH_STATUS" == "401" || "$MOBILE_AUTH_STATUS" == "403" ]]; then
+    echo "CRM mobile API: routed and authentication required ($MOBILE_AUTH_STATUS)"
+  else
+    echo "ERROR: CRM mobile API returned unexpected unauthenticated status $MOBILE_AUTH_STATUS" >&2
+    exit 1
+  fi
+fi
+
 if [[ "$TARGET" == "frontend" || "$TARGET" == "both" ]]; then
-  IP_REDIRECT_RESULT="$(
-    curl -k -sS -o /dev/null -w '%{http_code}|%{redirect_url}' \
-      --connect-to "$ORIGIN_IP_HOST:443:127.0.0.1:443" \
-      "https://$ORIGIN_IP_HOST/"
-  )"
-  IFS='|' read -r IP_REDIRECT_STATUS IP_REDIRECT_URL <<< "$IP_REDIRECT_RESULT"
-  echo "origin IP:     $IP_REDIRECT_STATUS -> $IP_REDIRECT_URL"
-
-  if [[ "$IP_REDIRECT_STATUS" != "301" || "$IP_REDIRECT_URL" != "$CANONICAL_ORIGIN/" ]]; then
-    echo "ERROR: origin IP did not redirect permanently to $CANONICAL_ORIGIN/" >&2
-    exit 1
-  fi
-
-  LEGACY_REDIRECT_RESULT="$(
-    curl -k -sS -o /dev/null -w '%{http_code}|%{redirect_url}' \
-      --resolve "$LEGACY_CANONICAL_HOST:443:127.0.0.1" \
-      "https://$LEGACY_CANONICAL_HOST/products?family=sheet&source=legacy-host"
-  )"
-  IFS='|' read -r LEGACY_REDIRECT_STATUS LEGACY_REDIRECT_URL <<< "$LEGACY_REDIRECT_RESULT"
-  echo "legacy host:   $LEGACY_REDIRECT_STATUS -> $LEGACY_REDIRECT_URL"
-
-  if [[ "$LEGACY_REDIRECT_STATUS" != "301" || "$LEGACY_REDIRECT_URL" != "$CANONICAL_ORIGIN/products?family=sheet&source=legacy-host" ]]; then
-    echo "ERROR: legacy Host did not redirect permanently to the canonical origin" >&2
-    exit 1
-  fi
+  assert_default_https_host_rejected() {
+    local host="$1"
+    local label="$2"
+    local status curl_status
+    set +e
+    status="$(
+      curl -k -sS --http1.1 -o /dev/null -w '%{http_code}' \
+        --connect-to "$host:443:127.0.0.1:443" \
+        "https://$host/" 2>/dev/null
+    )"
+    curl_status=$?
+    set -e
+    if [[ "$status" == "444" && "$curl_status" -eq 0 ]] || \
+        [[ "$status" == "000" && ( "$curl_status" -eq 52 || "$curl_status" -eq 56 ) ]]; then
+      echo "$label:       rejected by Nginx default (444)"
+    else
+      echo "ERROR: $label was not rejected by Nginx default (HTTP $status, curl exit $curl_status)" >&2
+      return 1
+    fi
+  }
+  assert_default_https_host_rejected "$ORIGIN_IP_HOST" "origin IP"
+  assert_default_https_host_rejected "$LEGACY_CANONICAL_HOST" "legacy host"
 
   ST52_REDIRECT_RESULT="$(
     "${LOCAL_CANONICAL_CURL[@]}" -o /dev/null -w '%{http_code}|%{redirect_url}' \

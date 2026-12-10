@@ -10,6 +10,8 @@ The remote upload first stages files under the `deploy` user's home directory. T
 
 For backend releases, the updater discovers the Python environment used by the systemd service or a conventional `/srv/tirexa` virtual-environment path. It creates `.venv` only when no existing environment is available, synchronizes `requirements.txt`, and then runs migrations and `collectstatic`.
 
+For a narrowly scoped CRM mobile API release, `CRM_MOBILE_ONLY=1 bash /srv/tirexa/update.sh backend` preserves the current domain environment and skips dependency installation, media preparation, `collectstatic`, catalog/market synchronization, timer installation, and Celery restarts. It still applies database migrations and restarts the backend. Health requests use HTTP/1.1 to avoid the known origin-side HTTP/2 curl failure.
+
 After migrations, `update.sh` runs the idempotent catalog baseline and market synchronization commands. IME synchronization reads the official physical-trade service with a bounded request and keeps the last successful rows if that service is unavailable. Global synchronization is skipped with a warning until a provider key is configured. The post-deploy checks request all three market APIs and both new pages.
 
 The updater restarts any installed `tirexa-celery`, `tirexa-celery-worker`, or `tirexa-celery-beat` systemd units so the market schedules load the new tasks. The global-market task checks hourly and honors the 1–168 hour minimum interval selected by the administrator. If no beat unit is installed, run the two sync management commands from cron or add a Celery beat service before relying on unattended updates.
@@ -37,7 +39,7 @@ Then upload the generated archive files and `update.sh` from `%USERPROFILE%\depl
 
 The updater migrates only the public-domain keys in the existing backend and frontend environment files, including the backend `FRONTEND_BASE`. It preserves all secrets and writes a one-time `.pre-kavehmetal` backup beside each changed environment file.
 
-For frontend releases, the updater probes the local Nginx HTTPS listener and verifies that requests carrying the public origin IP or legacy `kavex.ir` Host receive `301` to `https://kavehmetal.com`, with path and query preserved. It also verifies the lowercase ST52 redirect and requires exactly one canonical sitemap directive in `robots.txt`. A valid Nginx TLS listener must therefore be configured before applying this domain-migration release. The defaults can be overridden with `CANONICAL_HOST`, `CANONICAL_ORIGIN`, `LEGACY_CANONICAL_HOST`, `ORIGIN_IP_HOST`, and `FRONTEND_API_URL`.
+For frontend releases, the updater probes the local Nginx HTTPS listener and verifies that the canonical host serves normally while the raw origin IP and unconfigured legacy host are rejected by the default Nginx virtual host (`return 444`). Curl may report HTTP `000` with exit `52` or `56` because Nginx intentionally closes the connection without an HTTP response. The updater also verifies the lowercase ST52 redirect and requires exactly one canonical sitemap directive in `robots.txt`. The defaults can be overridden with `CANONICAL_HOST`, `CANONICAL_ORIGIN`, `LEGACY_CANONICAL_HOST`, `ORIGIN_IP_HOST`, and `FRONTEND_API_URL`.
 
 ### Windows line endings: invalid option name / pipefail
 

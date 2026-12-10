@@ -807,8 +807,22 @@ class ProductPageContentWriteSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("A product cannot be related to itself.")
         return value
 
+class StorefrontPriceSerializer(serializers.ModelSerializer):
+    city = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PricingTier
+        fields = ("unit_price", "price_basis", "price_verified_at", "city")
+
+    def get_city(self, obj):
+        delivery = next(iter(obj.offer.delivery_options.all()), None)
+        return (delivery.city or "") if delivery else ""
+
+
 class ProductSummarySerializer(serializers.ModelSerializer):
     min_price = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
+    public_price = serializers.SerializerMethodField()
+    recorded_price = serializers.SerializerMethodField()
     thumbnail = serializers.SerializerMethodField()
     steel_grade = serializers.SerializerMethodField()
     city = serializers.SerializerMethodField()
@@ -816,7 +830,23 @@ class ProductSummarySerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Product
-        fields = ["id", "name", "slug", "min_price", "thumbnail", "steel_grade", "city", "is_indexable"]
+        fields = ["id", "name", "slug", "min_price", "public_price", "recorded_price", "thumbnail", "steel_grade", "city", "is_indexable"]
+
+    def get_public_price(self, obj):
+        candidates = (offer.storefront_tiers[0] for offer in obj.offers.all() if offer.storefront_tiers)
+        tier = min(candidates, key=lambda tier: (tier.unit_price, tier.offer_id, tier.pk), default=None)
+        return StorefrontPriceSerializer(tier).data if tier else None
+
+    def get_recorded_price(self, obj):
+        candidates = (
+            offer.recorded_storefront_tiers[0] for offer in obj.offers.all()
+            if offer.recorded_storefront_tiers
+        )
+        latest = max(candidates, key=lambda tier: (
+            tier.price_verified_at is not None, tier.price_verified_at,
+            -tier.unit_price, -tier.offer_id, -tier.pk,
+        ), default=None)
+        return StorefrontPriceSerializer(latest).data if latest else None
 
     def get_thumbnail(self, obj):
         first_image = obj.images.first()

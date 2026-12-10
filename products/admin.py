@@ -4,7 +4,16 @@ from .models import (
     ProductStandard, SpecificationAttribute, SpecificationValue, 
     ProductAttributeOption, ProductAuditLog, ProductPriceSnapshot, Offer, DeliveryLocation, PricingTier, ProductDocument, Seller,
     CommodityExchangeTrade, GlobalMetalInstrument, GlobalMetalObservation, MarketDataSyncState,
+    TrailerListing,
 )
+
+
+@admin.register(TrailerListing)
+class TrailerListingAdmin(admin.ModelAdmin):
+    list_display = ("reference", "title", "kind", "condition", "availability", "is_published", "updated_at")
+    list_filter = ("is_published", "kind", "condition", "availability")
+    search_fields = ("reference", "title", "manufacturer", "city")
+    readonly_fields = ("updated_at",)
 
 # ---------- Inline ها ----------
 class ProductImageInline(admin.TabularInline):

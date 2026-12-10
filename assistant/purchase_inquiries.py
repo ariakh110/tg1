@@ -19,6 +19,7 @@ from rest_framework.throttling import BaseThrottle
 from rest_framework.views import APIView
 
 from customers.services import normalize_phone, upsert_lead
+from core.models import SiteSettings
 from messaging.models import MessagingSettings, OutboundMessage
 from messaging.providers import kavenegar
 from messaging.otp_delivery import ready, channels, send_bale_code
@@ -26,6 +27,7 @@ from products.models import ProductSpecification, ProductCategory
 from .models import AssistantInquiry, PurchaseInquiryChallenge
 
 PRODUCTS = {'sheet': 'ورق سیاه', 'rebar': 'میلگرد'}
+TRAILER_INQUIRY_CATEGORY = 'heavy-trailers'
 MAX_ITEMS = 50
 UNITS = {'kg':'کیلوگرم','ton':'تن','branch':'شاخه','sheet':'ورق','piece':'عدد','meter':'متر'}
 DIGITS = str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789')
@@ -56,6 +58,7 @@ def budget(scope, identity, seconds, limit, *, cooldown=False):
         raise Throttled(wait=ttl, detail='تعداد تلاش‌ها زیاد است؛ پس از زمان اعلام‌شده دوباره تلاش کنید.')
 
 
+# دسته‌های قابل انتخاب برای درخواست خرید را آماده می‌کند.
 def available_categories():
     """Resolve paths/kinds without querying ancestors for each option."""
     categories=list(ProductCategory.objects.all().order_by('tree_id','lft'))
@@ -72,6 +75,12 @@ def available_categories():
         result.append({'id':category.pk,'code':category.code,'name':category.name,
             'path':' / '.join(node.name for node in reversed(chain)),'kind':kind,
             'default_unit':'branch' if kind in ('rebar','beam') else 'kg'})
+    # با خاموش شدن بخش تریلر، گزینهٔ آن از فرم درخواست خرید هم حذف می‌شود.
+    if not SiteSettings.load().trailers_enabled:
+        return [item for item in result if item['code'] != TRAILER_INQUIRY_CATEGORY]
+    if not any(item['code'] == TRAILER_INQUIRY_CATEGORY for item in result):
+        result.append({'id': TRAILER_INQUIRY_CATEGORY, 'code': TRAILER_INQUIRY_CATEGORY,
+                       'name': 'تریلر و کفی', 'path': 'تریلر و کفی', 'kind': '', 'default_unit': 'piece'})
     return result
 
 
@@ -80,6 +89,11 @@ class RequestedItemSerializer(serializers.Serializer):
     specification=serializers.CharField(max_length=200)
     quantity=serializers.DecimalField(max_digits=11,decimal_places=2,min_value=Decimal('0.01'),max_value=100000000)
     unit=serializers.ChoiceField(choices=list(UNITS))
+
+    def validate(self, attrs):
+        if attrs['category_code'] == TRAILER_INQUIRY_CATEGORY and (attrs['unit'] != 'piece' or attrs['quantity'] % 1):
+            raise serializers.ValidationError('تعداد تریلر را به‌صورت عدد صحیح وارد کنید.')
+        return attrs
 
     def to_internal_value(self,data):
         if isinstance(data,dict):

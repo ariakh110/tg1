@@ -38,6 +38,8 @@ class SiteSettings(models.Model):
 	export_enabled = models.BooleanField(default=True)          # صادرات (/export)
 	offers_enabled = models.BooleanField(default=True)          # پیشنهادهای ویژه (/offers)
 	blog_enabled = models.BooleanField(default=True)            # وبلاگ (/blog)
+	# کلید نمایش و دسترسی عمومی به بخش تریلر و کفی است.
+	trailers_enabled = models.BooleanField(default=True, db_default=True)
 	sms_login_enabled = models.BooleanField(default=False)
 	google_oauth_client_id = models.CharField(max_length=255, blank=True, default="")  # Client ID گوگل (مدیریت از پنل)
 	google_tag_manager_id = models.CharField(max_length=20, blank=True, default="")  # GTM-XXXXXXX (تزریق در فرانت)

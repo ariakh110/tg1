@@ -127,8 +127,11 @@ class AdminUserViewSet(viewsets.ReadOnlyModelViewSet):
         role = serializer.validated_data["role"]
         is_active = serializer.validated_data["is_active"]
         # دادن/گرفتنِ نقش‌های دارایِ دسترسیِ پنل ادمین (مدیر/بازاریاب) فقط برای سوپریوزر
-        if role in (RoleCode.ADMIN, RoleCode.MARKETER, RoleCode.CRM_SALES) and not request.user.is_superuser:
+        if role in (RoleCode.ADMIN, RoleCode.CRM_SALES) and not request.user.is_superuser:
             raise PermissionDenied("فقط سوپریوزر می‌تواند نقش‌های دارای دسترسی CRM را تغییر دهد.")
+        if role == RoleCode.MARKETER and not request.user.is_superuser:
+            if target.is_staff or target.roles.filter(role=RoleCode.ADMIN, is_active=True).exists():
+                raise PermissionDenied("تغییر نقش حساب مدیر به بازاریاب به سوپرادمین نیاز دارد.")
         user_role, _created = UserRole.objects.get_or_create(user=target, role=role)
         user_role.is_active = is_active
         user_role.activated_at = timezone.now() if is_active else None

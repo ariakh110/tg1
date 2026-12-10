@@ -32,7 +32,7 @@ class CrmActivityFollowUpTests(APITestCase):
         self.client.force_authenticate(self.admin)
         res = self.client.get("/api/crm/customers/")
         self.assertEqual(res.status_code, 200)
-        row = res.data[0]
+        row = res.data["results"][0]
         self.assertIn("stage", row)
         self.assertIn("stage_display", row)
         self.assertIn("source", row)
@@ -80,7 +80,7 @@ class CrmActivityFollowUpTests(APITestCase):
         self.assertEqual(res.data["counts"], {"overdue": 1, "today": 1, "upcoming": 1})
 
         # مشتری باید همهٔ پیگیری‌های بازِ خود را بشمارد (شاملِ ۳۰روزه = ۴ باز)
-        row = self.client.get("/api/crm/customers/").data[0]
+        row = self.client.get("/api/crm/customers/").data["results"][0]
         self.assertEqual(row["open_follow_up_count"], 4)
 
     def test_complete_clears_from_dashboard_but_keeps_on_timeline(self):

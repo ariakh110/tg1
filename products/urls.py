@@ -9,6 +9,7 @@ from .views import (
     ProductDocumentViewSet, SellerViewSet
 )
 from .api_views import ProductSummaryViewSet
+from .trailer_views import TrailerListingView
 from .market_views import MarketProductHistoryAPIView, MarketProductListAPIView, MarketSummaryAPIView
 from .external_market_views import (
     CommodityExchangeSyncAPIView,
@@ -38,6 +39,7 @@ router.register(r'delivery-locations', DeliveryLocationViewSet, basename='delive
 router.register(r'sellers', SellerViewSet, basename='seller')
 router.register(r'products-summary', ProductSummaryViewSet, basename='product-summary')
 urlpatterns = [
+    path('trailers/', TrailerListingView.as_view(), name='trailer-listings'),
     path('admin/commodity-exchange/live/sync/', CommodityExchangeLiveSyncAPIView.as_view(), name='commodity-exchange-live-sync'),
     path('admin/commodity-exchange/sync/', CommodityExchangeSyncAPIView.as_view(), name='commodity-exchange-sync'),
     path('market/summary/', MarketSummaryAPIView.as_view(), name='market-summary'),

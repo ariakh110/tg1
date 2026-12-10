@@ -3,6 +3,7 @@ from io import BytesIO
 import datetime
 import shutil
 import tempfile
+from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from decimal import Decimal
@@ -1782,6 +1783,62 @@ class SteelMarketDashboardTests(APITestCase):
         self.assertEqual(row["factory"], "zob-ahan")
         self.assertEqual(float(row["size_mm"]), 14)
         self.assertEqual(float(row["min_price"]), float(active_tier.unit_price))
+
+    def test_product_summary_and_ticker_share_the_current_tehran_storefront_price(self):
+        tehran_midnight = datetime.datetime(2026, 11, 28, 20, 30, tzinfo=datetime.timezone.utc)
+        previous_day = tehran_midnight - datetime.timedelta(seconds=1)
+        product, fresh = self.make_priced_product(price="119700", basis=PricingBasis.KG)
+        stale_product, stale = self.make_priced_product(name="Previous day", price="113700")
+        inquiry_product, inquiry = self.make_priced_product(name="Inquiry only")
+        unavailable_product, unavailable = self.make_priced_product(name="Out of stock")
+        zero_product, zero = self.make_priced_product(name="Zero price", price="0")
+        legacy_product, legacy = self.make_priced_product(name="Unverified price")
+        future_product, future = self.make_priced_product(name="Tomorrow's price")
+        Product.objects.filter(pk=inquiry_product.pk).update(availability_status=Product.AVAILABILITY_INQUIRY)
+        Product.objects.filter(pk=unavailable_product.pk).update(availability_status=Product.AVAILABILITY_OUT_OF_STOCK)
+
+        stale_cheaper = PricingTier.objects.create(
+            offer=fresh.offer, tier_name="Previous price", unit_price="113700", minimum_quantity=1,
+        )
+        inactive_offer = Offer.objects.create(product=product, seller=self.seller, is_active=False)
+        inactive_cheaper = PricingTier.objects.create(
+            offer=inactive_offer, tier_name="Inactive price", unit_price="100000", minimum_quantity=1,
+        )
+        DeliveryLocation.objects.create(offer=inactive_offer, country="Iran", city="Wrong city")
+        DeliveryLocation.objects.create(offer=fresh.offer, country="Iran", city="Sirjan")
+        PricingTier.objects.filter(pk__in=[fresh.pk, inquiry.pk, unavailable.pk, zero.pk, inactive_cheaper.pk]).update(
+            price_verified_at=tehran_midnight,
+        )
+        PricingTier.objects.filter(pk__in=[stale.pk, stale_cheaper.pk]).update(price_verified_at=previous_day)
+        PricingTier.objects.filter(pk=legacy.pk).update(price_verified_at=None)
+        PricingTier.objects.filter(pk=future.pk).update(price_verified_at=tehran_midnight + datetime.timedelta(days=1))
+
+        with patch("products.market.timezone.now", return_value=tehran_midnight + datetime.timedelta(minutes=1)):
+            response = self.client.get("/api/products-summary/", {"category_code": self.category.code})
+            ticker_response = self.client.get("/api/products-summary/ticker/")
+
+        self.assertEqual(response.status_code, 200, response.data)
+        rows = {row["id"]: row for row in response.data["results"]}
+        self.assertEqual(rows[product.pk]["min_price"], "100000.00")
+        public_price = rows[product.pk]["public_price"]
+        self.assertEqual(public_price["unit_price"], "119700.00")
+        self.assertEqual(public_price["price_basis"], "kg")
+        self.assertEqual(public_price["city"], "Sirjan")
+        self.assertEqual(datetime.datetime.fromisoformat(public_price["price_verified_at"]), tehran_midnight)
+        for hidden_price in (stale_product, inquiry_product, unavailable_product, zero_product, legacy_product, future_product):
+            self.assertIsNone(rows[hidden_price.pk]["public_price"], hidden_price.name)
+        self.assertEqual(rows[product.pk]["recorded_price"]["unit_price"], "119700.00")
+        self.assertEqual(rows[stale_product.pk]["recorded_price"]["unit_price"], "113700.00")
+        self.assertIsNotNone(rows[inquiry_product.pk]["recorded_price"])
+        self.assertIsNotNone(rows[legacy_product.pk]["recorded_price"])
+        self.assertIsNone(rows[zero_product.pk]["recorded_price"])
+        self.assertIsNone(rows[future_product.pk]["recorded_price"])
+        self.assertEqual(ticker_response.status_code, 200, ticker_response.data)
+        ticker_prices = {item["id"]: item["min_price"] for item in ticker_response.data if item["id"] in rows}
+        self.assertEqual(ticker_prices, {product.pk: Decimal("119700.00")})
+        ticker_item = next(item for item in ticker_response.data if item["id"] == product.pk)
+        self.assertEqual(ticker_item["price_basis"], PricingBasis.KG)
+        self.assertEqual(ticker_item["price_verified_at"], tehran_midnight)
 
     def test_price_change_updates_one_tehran_daily_closing_snapshot(self):
         product, tier = self.make_priced_product()
