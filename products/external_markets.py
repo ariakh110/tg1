@@ -325,9 +325,14 @@ def sync_ime_market(from_jalali=None, to_jalali=None):
         with transaction.atomic():
             from .market_leases import owned_state
             owned_state(state).select_for_update().get()
-            for report_id, defaults in parsed:
-                CommodityExchangeTrade.objects.update_or_create(
-                    source_report_id=report_id, defaults=defaults
+            if parsed:
+                # گزارش چندروزه را با شناسهٔ رسمی و در چند عملیات محدود ذخیره می‌کند.
+                records = [CommodityExchangeTrade(source_report_id=report_id, **values)
+                           for report_id, values in parsed]
+                CommodityExchangeTrade.objects.bulk_create(
+                    records, batch_size=250, update_conflicts=True,
+                    unique_fields=["source_report_id"],
+                    update_fields=[*parsed[0][1], "fetched_at"],
                 )
             _sync_state_finish(
                 state,
@@ -336,11 +341,13 @@ def sync_ime_market(from_jalali=None, to_jalali=None):
             )
         return len(parsed)
     except Exception as exc:
-        _sync_state_error(state, exc)
         if isinstance(exc, MarketSyncError):
+            _sync_state_error(state, exc)
             raise
-        logger.warning("IME history could not process official report: %s", type(exc).__name__)
-        raise MarketSyncError("همگام‌سازی بورس کالا ناموفق بود.") from exc
+        logger.exception("IME history could not process or store the official report")
+        error = MarketSyncError("همگام‌سازی بورس کالا ناموفق بود.")
+        _sync_state_error(state, error)
+        raise error from exc
 
 
 def _payload_metals(payload):

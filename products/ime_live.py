@@ -43,6 +43,11 @@ def _get_json(url):
                 raise ValueError('oversized response')
             return json.loads(raw.decode('utf-8-sig'))
         except urllib.error.HTTPError as exc:
+            if url == MARKETS_URL and exc.code == 404:
+                with exc:
+                    # منبع رسمی در نبود جلسه ممکن است برای اطلاعات بازار ۴۰۴ با آرایهٔ خالی بدهد.
+                    if exc.read(32).strip() == b'[]':
+                        return []
             if attempt == 0 and exc.code in (408, 500, 502, 503, 504):
                 continue
             logger.warning("IME live %s failed: HTTP %s", request.selector, exc.code)
@@ -89,8 +94,7 @@ def parse_snapshot(markets, instruments):
     if not isinstance(markets, list) or not isinstance(instruments, list) or len(instruments)>10000:
         raise ValueError('invalid snapshot lists')
     market = next((m for m in markets if isinstance(m, dict) and type(m.get('MarketId')) is int and m['MarketId']==1), None)
-    if market is None:
-        raise ValueError('industrial market missing')
+    market = market or {}
     seen, rows = set(), []
     for item in instruments:
         if not isinstance(item, dict) or type(item.get('MarketId')) is not int or item['MarketId']!=1:
@@ -120,7 +124,10 @@ def parse_snapshot(markets, instruments):
 def sync_ime_live():
     state = _sync_state_start('ime_live')
     try:
-        snapshot = parse_snapshot(_get_json(MARKETS_URL), _get_json(OFFERS_URL))
+        offers = _get_json(OFFERS_URL)
+        # وقتی منبع رسماً هیچ عرضه‌ای نمی‌دهد، گرفتن ساعت جلسه برای انتشار تابلو لازم نیست.
+        markets = _get_json(MARKETS_URL) if isinstance(offers, list) and offers else []
+        snapshot = parse_snapshot(markets, offers)
         snapshot['fetched_at'] = timezone.now().isoformat()
         _sync_state_finish(state, count=len(snapshot['rows']), metadata=snapshot)
         return len(snapshot['rows'])

@@ -38,8 +38,8 @@ class SteelScopeTests(APITestCase):
  def offer(self,n,name='شمش فولاد'):
   return {'InstrumentId':n,'MarketId':1,'InstrumentName':name,'InstrumentSymbol':f'S-{n}','Producer':'کارخانه','Supplier':'عرضه‌کننده','QtySell':10,'TotalBuyQty':20,'CurrentSellPrice':744247.0,'Unit':'1000 کیلوگرم','Currency':'ریال','TradeStatusDesc':'Matched','IsDeleted':False,'Activate':False}
  def test_snapshot_failure_keeps_previous_and_valid_empty_clears_it(self):
-  from products.ime_live import sync_ime_live,live_snapshot
-  with patch('products.ime_live._get_json',side_effect=[[{'MarketId':1}],[self.offer(1)]]):sync_ime_live()
+  from products.ime_live import sync_ime_live,live_snapshot,OFFERS_URL
+  with patch('products.ime_live._get_json',side_effect=[[self.offer(1)],[{'MarketId':1}]]):sync_ime_live()
   previous=live_snapshot()['fetched_at']
   with patch('products.ime_live._get_json',side_effect=ValueError('private detail')):
    with self.assertRaises(Exception):sync_ime_live()
@@ -47,7 +47,9 @@ class SteelScopeTests(APITestCase):
   from products.external_markets import _sync_state_start
   _sync_state_start('ime_live')
   self.assertTrue(live_snapshot()['stale']);self.assertTrue(live_snapshot()['error'])
-  with patch('products.ime_live._get_json',side_effect=[[{'MarketId':1}],[]]):sync_ime_live()
+  with patch('products.ime_live._get_json',return_value=[]) as official:
+   sync_ime_live()
+   official.assert_called_once_with(OFFERS_URL)
   self.assertEqual(live_snapshot()['rows'],[]);self.assertTrue(live_snapshot()['has_snapshot'])
   self.assertFalse(CommodityExchangeTrade.objects.exists())
  def test_public_snapshot_is_database_only_and_background_lease_respects_toggle(self):
@@ -81,6 +83,18 @@ class SteelScopeTests(APITestCase):
    client.open.side_effect=[HTTPError(MARKETS_URL,503,'unavailable',{},None),response]
    self.assertEqual(_get_json(MARKETS_URL),[])
    self.assertEqual(client.open.call_count,2)
+
+ def test_official_metadata_may_report_no_session_while_offers_are_valid(self):
+  from io import BytesIO
+  from urllib.error import HTTPError
+  from products.ime_live import _get_json,parse_snapshot,MARKETS_URL,OFFERS_URL
+  with patch('products.ime_live.urllib.request.build_opener') as opener:
+   client=opener.return_value
+   client.open.side_effect=HTTPError(MARKETS_URL,404,'Not found',{},BytesIO(b'[]'))
+   markets=_get_json(MARKETS_URL)
+   self.assertEqual(parse_snapshot(markets,[self.offer(1)])['rows'][0]['offer_id'],1)
+   client.open.side_effect=HTTPError(OFFERS_URL,404,'Not found',{},BytesIO(b'[]'))
+   with self.assertRaises(Exception):_get_json(OFFERS_URL)
  def test_new_steel_shapes_in_legacy_history_are_reclassified_without_raw_edits(self):
   from importlib import import_module
   from django.apps import apps
