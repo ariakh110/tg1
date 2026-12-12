@@ -29,13 +29,17 @@ Spec delta and tasks: openspec/changes/update-market-price-change-and-history/.
 - گزارش رسمی معاملات ۴۱ ردیف زنجیرهٔ فولاد برای ۲۱ آذر برگرداند. این پاسخ در پایگاه آزمایشی دو بار با موفقیت وارد شد و تعداد ردیف‌ها ثابت ماند. ذخیرهٔ گروهی جایگزین ذخیرهٔ تک‌ردیفی شد و خطای کامل در لاگ خصوصی ثبت می‌شود. ۵۱ تست متمرکز موفق بودند.
 - منبع تابلوی زنده هنگام بررسی، برای اطلاعات جلسه آرایهٔ خالی با HTTP 404 و برای عرضه‌ها آرایهٔ خالی با HTTP 200 برگرداند. دریافت‌کنندهٔ جدید پاسخ معتبرِ بدون عرضه را منتشر می‌کند و خطای واقعی دریافت را همچنان گزارش می‌کند.
 
-دو فایل پوشهٔ `C:/Users/aria/deploy/ime-auto-sync-recovery-20261212` را در حالت Binary به `/home/deploy/kavehmetal-release/` منتقل کنید.
+### بستهٔ مشترک ۲۲ آذر ۱۴۰۵
+
+پوشهٔ `C:/Users/aria/deploy/ime-crm-messaging-20261213` اصلاح دریافت بورس کالا و اجازهٔ ارسال تکی CRM را در سه فایل فرانت، بک‌اند و اسکریپت راه‌اندازی جمع می‌کند. فایل‌ها را در حالت Binary به `/home/deploy/kavehmetal-release/` منتقل کنید. این بسته جایگزین بستهٔ جداگانهٔ `ime-auto-sync-recovery-20261212` است.
 
 ```bash
-cd /home/deploy/kavehmetal-release && sudo systemd-run --unit=tirexa-ime-auto-sync-recovery-20261212 --collect /bin/bash "$PWD/deploy-ime-auto-sync-recovery-20261212.sh" && sudo journalctl -u tirexa-ime-auto-sync-recovery-20261212 -n 40 -f
+cd /home/deploy/kavehmetal-release && sudo systemd-run --unit=tirexa-ime-crm-messaging-20261213 --collect /bin/bash "$PWD/deploy-ime-crm-messaging-20261213.sh" && sudo journalctl -u tirexa-ime-crm-messaging-20261213 -n 40 -f
 ```
 
-`IME_SYNC_DEPLOY_EXIT=0` وضعیت نصب و `IME_LAST_CONFIRMED_TRADE_DATE` آخرین تاریخ معاملات بعد از تلاش برای دریافت را نشان می‌دهد. بسته فقط دو فایل بک‌اند را به‌روزرسانی می‌کند و برای مهاجرت یا تغییر زمان‌بند دستوری ندارد. اجرای واقعی روی سرور هنوز تأیید نشده است.
+`IME_CRM_DEPLOY_EXIT=0` وضعیت نصب را نشان می‌دهد. `IME_HISTORY_REFRESH=updated` و `IME_LAST_CONFIRMED_TRADE_DATE` نتیجهٔ دریافت گزارش و آخرین تاریخ معاملات تأییدشده را ثبت می‌کنند.
+
+بک‌اند بسته از کامیت `56a096e` و فرانت از `a4d6e30` ساخته شده‌اند. تغییرات تقویم و APK مستقل‌اند. اعتبارسنجی محلی اعمال بسته روی نسخهٔ پیشین و نسخهٔ دارای تقویم، اجرای تکراری، حفظ ویرایش غیرهم‌پوشان و توقف در صورت تعارض را بررسی کرد. بسته به مهاجرت دیتابیس نیاز ندارد. اجرای واقعی روی سرور هنوز تأیید نشده است.
 
 ## Next action
 Review the market pages locally. Run the relevant backend/frontend verification before packaging or deployment.
