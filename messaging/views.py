@@ -102,13 +102,15 @@ class MessagingSendView(APIView):
                 {"detail": "شماره پس از تأیید تغییر کرده است؛ گیرنده را دوباره بررسی و ارسال را تأیید کن."},
                 status=status.HTTP_409_CONFLICT,
             )
-        if customer and not CrmContactChannel.objects.filter(
-            customer=customer, channel=channel, consent=CrmContactChannel.CONSENT_GRANTED
-        ).exists():
-            return Response(
-                {"detail": "رضایت ارسال این کانال در پرونده مشتری ثبت نشده یا لغو شده است."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+        if customer:
+            permission = CrmContactChannel.objects.filter(customer=customer, channel=channel).first()
+            if permission and not permission.manual_send_allowed:
+                detail = (
+                    "ارتباط با مشتری در این کانال غیرمجاز شده است."
+                    if permission.consent == CrmContactChannel.CONSENT_REVOKED
+                    else "شمارهٔ اصلی تغییر کرده است. پیش از ارسال، اجازهٔ این کانال را بررسی و ثبت کنید."
+                )
+                return Response({"detail": detail}, status=status.HTTP_403_FORBIDDEN)
         if channel == OutboundMessage.CHANNEL_BALE:
             msg = service.send_bale(recipient, message, customer=customer, created_by=request.user)
         else:

@@ -363,7 +363,7 @@ class CrmContactChannelSerializer(serializers.ModelSerializer):
         model = CrmContactChannel
         fields = [
             "id", "channel", "channel_display", "consent", "consent_display", "source",
-            "consented_at", "updated_by_name", "created_at", "updated_at",
+            "manual_send_allowed", "consented_at", "updated_by_name", "created_at", "updated_at",
         ]
         read_only_fields = fields
 

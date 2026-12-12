@@ -722,7 +722,7 @@ class CrmAutomationRun(models.Model):
 
 
 class CrmContactChannel(models.Model):
-    """Per-customer channel consent. Unknown or revoked consent never authorizes outbound messaging."""
+    """وضعیت اجازهٔ ارتباط با مشتری در هر کانال، همراه با منبع ثبت."""
 
     CHANNEL_SMS = "sms"
     CHANNEL_BALE = "bale"
@@ -730,6 +730,7 @@ class CrmContactChannel(models.Model):
     CONSENT_UNKNOWN = "unknown"
     CONSENT_GRANTED = "granted"
     CONSENT_REVOKED = "revoked"
+    SOURCE_PRIMARY_PHONE_CHANGED = "primary_phone_changed"
     CONSENT_CHOICES = [
         (CONSENT_UNKNOWN, "نامشخص"),
         (CONSENT_GRANTED, "مجاز"),
@@ -746,6 +747,13 @@ class CrmContactChannel(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def manual_send_allowed(self):
+        """ارسال تکی را برای لغو اجازه یا شمارهٔ جدیدِ در انتظار بررسی مسدود می‌کند."""
+        return self.consent == self.CONSENT_GRANTED or (
+            self.consent == self.CONSENT_UNKNOWN and self.source != self.SOURCE_PRIMARY_PHONE_CHANGED
+        )
 
     class Meta:
         ordering = ["channel", "id"]

@@ -170,8 +170,9 @@ class CustomerViewSet(viewsets.ModelViewSet):
         ])
 
     @action(detail=True, methods=["put"], url_path="contact-channels")
+    @transaction.atomic
     def contact_channels(self, request, pk=None):
-        customer = self.get_object()
+        customer = get_object_or_404(Customer.objects.select_for_update(), pk=self.get_object().pk)
         data = request.data if isinstance(request.data, dict) else {}
         channel = str(data.get("channel") or "").strip().lower()
         consent = str(data.get("consent") or "").strip().lower()
@@ -181,6 +182,13 @@ class CustomerViewSet(viewsets.ModelViewSet):
             return Response(
                 {"detail": "کانال یا وضعیت رضایت معتبر نیست."}, status=status.HTTP_400_BAD_REQUEST
             )
+        if consent == CrmContactChannel.CONSENT_UNKNOWN:
+            previous = CrmContactChannel.objects.filter(customer=customer, channel=channel).first()
+            if previous and not previous.manual_send_allowed:
+                return Response(
+                    {"detail": "برای فعال‌کردن دوبارهٔ این کانال، رضایت مشتری را ثبت کنید."},
+                    status=status.HTTP_409_CONFLICT,
+                )
         consented_at = timezone.now() if consent == CrmContactChannel.CONSENT_GRANTED else None
         contact_channel, _created = CrmContactChannel.objects.update_or_create(
             customer=customer,

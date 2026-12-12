@@ -87,7 +87,7 @@ class CustomerPhonesSerializer(serializers.Serializer):
             customer.contact_channels.filter(consent=CrmContactChannel.CONSENT_GRANTED).update(
                 consent=CrmContactChannel.CONSENT_UNKNOWN,
                 consented_at=None,
-                source="primary_phone_changed",
+                source=CrmContactChannel.SOURCE_PRIMARY_PHONE_CHANGED,
                 updated_at=timezone.now(),
                 updated_by=self.context["request"].user,
             )

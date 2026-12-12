@@ -5,7 +5,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
 
-from customers.models import CrmOpportunity, Customer, CustomerActivity
+from customers.models import CrmContactChannel, CrmOpportunity, Customer, CustomerActivity
 from . import service
 from .models import BaleUserBinding, MessagingContactGroup, MessagingSettings, OutboundMessage
 from .providers.kavenegar import SendResult
@@ -114,17 +114,70 @@ class MessagingApiTests(APITestCase):
 
     def test_single_send_logs_message_and_activity(self):
         self.client.force_authenticate(self.admin)
-        res = self.client.post("/api/messaging/send/", {"customer_id": self.c1.id, "message": "قیمت امروز آماده است."}, format="json")
+        res = self.client.post("/api/messaging/send/", {
+            "customer_id": self.c1.id, "expected_recipient": self.c1.phone,
+            "message": "قیمت امروز آماده است.", "confirmed": True,
+        }, format="json")
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(res.data["customer"], self.c1.id)
         self.assertEqual(OutboundMessage.objects.filter(customer=self.c1).count(), 1)
         self.assertTrue(CustomerActivity.objects.filter(customer=self.c1, kind=CustomerActivity.KIND_MESSAGE).exists())
+        self.assertFalse(CrmContactChannel.objects.filter(customer=self.c1).exists())
+
+    def test_single_send_default_does_not_make_customer_eligible_for_campaign(self):
+        self.client.force_authenticate(self.admin)
+        CrmContactChannel.objects.create(customer=self.c1, channel="bale", consent="unknown")
+        response = self.client.post("/api/messaging/send/", {
+            "customer_id": self.c1.id, "expected_recipient": self.c1.phone,
+            "message": "تست ارسال تکی", "channel": "bale", "confirmed": True,
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(self.c1.contact_channels.get(channel="bale").consent, "unknown")
+        audience = service.resolve_audience({"customer_ids": [self.c1.id]}, channel="bale")
+        self.assertEqual(audience["valid_count"], 0)
+
+    def test_single_send_opt_out_blocks_only_that_channel_until_explicit_grant(self):
+        self.client.force_authenticate(self.admin)
+        channel_url = f"/api/crm/customers/{self.c1.id}/contact-channels/"
+        revoked = self.client.put(channel_url, {"channel": "sms", "consent": "revoked"}, format="json")
+        self.assertEqual(revoked.status_code, 200, revoked.data)
+        self.assertFalse(revoked.data["manual_send_allowed"])
+        self.assertEqual(self.client.put(channel_url, {"channel": "sms", "consent": "unknown"}, format="json").status_code, 409)
+
+        payload = {"expected_recipient": self.c1.phone, "message": "تست", "confirmed": True}
+        url = "/api/messaging/send/"
+        sms = {"customer_id": self.c1.id, **payload}
+        raw_number = f"+98{self.c1.phone[1:]}"
+        self.assertEqual(self.client.post(url, sms, format="json").status_code, 403)
+        self.assertEqual(self.client.post(url, {"recipient": raw_number, **payload}, format="json").status_code, 403)
+        self.assertEqual(OutboundMessage.objects.count(), 0)
+        self.assertEqual(self.client.post(url, {**sms, "channel": "bale"}, format="json").status_code, 201)
+
+        granted = self.client.put(channel_url, {"channel": "sms", "consent": "granted"}, format="json")
+        self.assertEqual(granted.status_code, 200, granted.data)
+        self.assertTrue(granted.data["manual_send_allowed"])
+        self.assertEqual(self.client.post(url, sms, format="json").status_code, 201)
+
+    def test_single_send_checks_changed_phone_and_confirmation(self):
+        self.client.force_authenticate(self.admin)
+        url = "/api/messaging/send/"
+        payload = {"customer_id": self.c1.id, "message": "تست", "expected_recipient": self.c1.phone}
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 400)
+        self.assertEqual(self.client.post(url, {**payload, "expected_recipient": self.c2.phone, "confirmed": True}, format="json").status_code, 409)
+        permission = CrmContactChannel.objects.create(
+            customer=self.c1, channel="sms", consent="unknown", source=CrmContactChannel.SOURCE_PRIMARY_PHONE_CHANGED,
+        )
+        self.assertEqual(self.client.post(url, {**payload, "confirmed": True}, format="json").status_code, 403)
+        self.assertEqual(OutboundMessage.objects.count(), 0)
+        permission.refresh_from_db()
+        self.assertFalse(permission.manual_send_allowed)
 
     def test_single_send_rejects_unknown_channel(self):
         self.client.force_authenticate(self.admin)
         response = self.client.post(
             "/api/messaging/send/",
-            {"customer_id": self.c1.id, "channel": "telegram", "message": "نباید ارسال شود"},
+            {"customer_id": self.c1.id, "channel": "telegram", "message": "نباید ارسال شود",
+             "expected_recipient": self.c1.phone, "confirmed": True},
             format="json",
         )
         self.assertEqual(response.status_code, 400, response.data)
@@ -833,7 +886,8 @@ class SafirBaleSendTests(APITestCase):
         self.client.force_authenticate(self.admin)
         res = self.client.post(
             "/api/messaging/send/",
-            {"customer_id": self.customer.id, "message": "سلام بله", "channel": "bale"},
+            {"customer_id": self.customer.id, "message": "سلام بله", "channel": "bale",
+             "expected_recipient": self.customer.phone, "confirmed": True},
             format="json",
         )
         self.assertEqual(res.status_code, 201, res.data)

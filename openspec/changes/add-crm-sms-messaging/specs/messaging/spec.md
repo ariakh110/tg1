@@ -33,6 +33,13 @@ Admins SHALL send a single SMS to a CRM customer (identified by customer id or b
 - **WHEN** an admin sends an SMS to customer «حسن رضایی»
 - **THEN** an outbound message is logged for that customer and a `message` activity appears on the customer's timeline
 
+#### Scenario: Default permission and channel opt-out for single sends
+- **WHEN** an authorized admin confirms a single SMS or Bale message to an active CRM customer whose channel has no recorded decision
+- **THEN** the system permits the single send and preserves the consent record as it was.
+- **WHEN** the customer opts out of a channel, or the previous consent was reset after a change of primary phone
+- **THEN** the single send is blocked for that channel until the customer grants permission again.
+- **AND** campaigns still require recorded permission for their channel.
+
 #### Scenario: Segment send
 - **WHEN** an admin sends a message to all customers in stage `proposal`
 - **THEN** one outbound message is logged per matching customer
