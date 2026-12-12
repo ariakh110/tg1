@@ -11,7 +11,7 @@ from django.dispatch import receiver
 from assistant.models import AssistantInquiry
 from sales.models import StoreOrder
 
-from .models import CrmOpportunity, CrmSyncEvent, Customer
+from .models import CrmFollowUp, CrmOpportunity, CrmSyncEvent, CrmTask, Customer, PerformanceCredit
 from .opportunities import process_sync_event
 
 logger = logging.getLogger(__name__)
@@ -113,3 +113,21 @@ def sync_assistant_inquiry_after_commit(sender, instance, **kwargs):
             payload=payload,
         )
     )
+
+
+@receiver(post_save, sender=CrmTask, dispatch_uid="performance_credit_task")
+@receiver(post_save, sender=CrmFollowUp, dispatch_uid="performance_credit_follow_up")
+def record_performance_credit(sender, instance, raw=False, update_fields=None, **kwargs):
+    """کار نتیجه‌دار یک‌بار به صاحب همان لحظه اعتبار داده می‌شود."""
+    if raw or not (instance.result or "").strip():
+        return
+    if instance.status != instance.STATUS_COMPLETED:
+        return
+    kind = "task" if sender is CrmTask else "follow_up"
+    stamp, owner = instance.completed_at, instance.owner_id
+    relevant = {"status", "completed_at", "result"}
+    if stamp and (update_fields is None or relevant.intersection(update_fields)):
+        PerformanceCredit.objects.get_or_create(
+            kind=kind, item_id=instance.pk,
+            defaults={"owner_id": owner, "occurred_at": stamp, "actor_id": getattr(instance, "_performance_actor_id", None)},
+        )

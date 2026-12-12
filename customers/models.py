@@ -994,3 +994,72 @@ class CrmContactCardTelegramBinding(models.Model):
             models.UniqueConstraint(fields=["customer", "phone"], name="customers_contact_card_binding_unique"),
             models.UniqueConstraint(fields=["chat_id"], condition=Q(is_active=True), name="customers_contact_card_chat_unique"),
         ]
+
+
+
+class PerformanceGoal(models.Model):
+    """هدف شخصی یا تیمی همراه با سابقهٔ تغییر و تأیید پاداش."""
+
+    class Metric(models.TextChoices):
+        COMPLETED = "completed", "کار نتیجه‌دار"
+        NEW_OPPORTUNITIES = "new_opportunities", "فرصت جدید"
+        WON = "won", "فروش موفق"
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True)
+    period = models.CharField(max_length=8, choices=[("week", "هفته"), ("season", "فصل")])
+    starts_on = models.DateField()
+    metric = models.CharField(max_length=24, choices=Metric.choices, default=Metric.COMPLETED)
+    title = models.CharField(max_length=120)
+    target = models.PositiveIntegerField()
+    reward = models.CharField(max_length=160, blank=True)
+    revisions = models.JSONField(default=list, blank=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    approved_count = models.PositiveIntegerField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("owner", "period", "starts_on", "metric"), name="unique_person_performance_goal_metric"),
+            models.UniqueConstraint(fields=("period", "starts_on", "metric"), condition=models.Q(owner__isnull=True), name="unique_team_performance_goal_metric"),
+            models.CheckConstraint(condition=models.Q(target__gt=0), name="performance_goal_positive"),
+        ]
+
+
+class PerformanceReview(models.Model):
+    """مرور خصوصی صاحب برنامه برای یک هفتهٔ شمسی."""
+
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    starts_on = models.DateField()
+    win = models.TextField(blank=True)
+    blocker = models.TextField(blank=True)
+    next_action = models.TextField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("owner", "starts_on"), name="unique_weekly_performance_review")]
+
+
+class PerformanceCredit(models.Model):
+    """اعتبار یکتای کار نتیجه‌دار با انتساب ثابت هنگام تکمیل."""
+
+    kind = models.CharField(max_length=16)
+    item_id = models.PositiveBigIntegerField()
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    occurred_at = models.DateTimeField(db_index=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("kind", "item_id"), name="unique_performance_credit")]
+        indexes = [models.Index(fields=("owner", "occurred_at"), name="performance_owner_date_idx")]
+
+
+class PerformanceReschedule(models.Model):
+    """موعد قبلی و جدید کار و دلیل جابه‌جایی ثبت می‌شوند."""
+
+    kind = models.CharField(max_length=16)
+    item_id = models.PositiveBigIntegerField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    previous_due_at = models.DateTimeField()
+    due_at = models.DateTimeField()
+    reason = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
