@@ -35,9 +35,10 @@ def _get_json(url):
         'Origin':'https://tts.ime.co.ir', 'Referer':'https://tts.ime.co.ir/',
         'User-Agent':'KavehMetal-SteelBoard/1.0'})
     opener = urllib.request.build_opener(NoRedirect())
+    timeout = min(15, getattr(settings, "MARKET_HTTP_TIMEOUT_SECONDS", 15))
     for attempt in range(2):
         try:
-            with opener.open(request, timeout=min(15, settings.MARKET_HTTP_TIMEOUT_SECONDS)) as response:
+            with opener.open(request, timeout=timeout) as response:
                 raw = response.read(MAX_BYTES + 1)
             if len(raw) > MAX_BYTES:
                 raise ValueError('oversized response')

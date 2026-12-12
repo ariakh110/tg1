@@ -1,4 +1,5 @@
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -45,6 +46,26 @@ class ExternalMarketSyncTests(APITestCase):
             "Unit": "کیلوگرم",
             "Talar": "تالار صنعتی",
         }
+
+    @patch("products.external_markets.settings", SimpleNamespace())
+    @patch("products.external_markets.urllib.request.urlopen")
+    def test_history_reader_uses_default_timeout_on_older_settings(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.read.return_value = b'{"d":[]}'
+
+        self.assertEqual(sync_ime_market(), 0)
+        self.assertEqual([call.kwargs["timeout"] for call in urlopen.call_args_list], [15, 15])
+
+    @patch("products.ime_live.settings", SimpleNamespace())
+    @patch("products.ime_live.urllib.request.build_opener")
+    def test_live_reader_uses_default_timeout_on_older_settings(self, build_opener):
+        from .ime_live import sync_ime_live
+
+        opener = build_opener.return_value
+        opener.open.return_value.__enter__.return_value.read.return_value = b"[]"
+
+        self.assertEqual(sync_ime_live(), 0)
+        self.assertEqual(opener.open.call_args.kwargs["timeout"], 15)
 
     @patch("products.external_markets._post_json")
     def test_ime_sync_is_filtered_and_idempotent(self, post_json):

@@ -39,9 +39,18 @@ cd /home/deploy/kavehmetal-release && sudo systemd-run --unit=tirexa-ime-crm-mes
 
 `IME_CRM_DEPLOY_EXIT=0` وضعیت نصب را نشان می‌دهد. `IME_HISTORY_REFRESH=updated` و `IME_LAST_CONFIRMED_TRADE_DATE` نتیجهٔ دریافت گزارش و آخرین تاریخ معاملات تأییدشده را ثبت می‌کنند.
 
-بک‌اند بسته از کامیت `56a096e` و فرانت از `a4d6e30` ساخته شده‌اند. r3 هر دو تعارض بورس را روی سرور برطرف کرد و تنها مانع گزارش‌شده در مرحلهٔ آماده‌سازی `customers/contact_phones.py` بود که در مسیر مستقر فایل عادیِ قابل استفاده تشخیص داده نشد. [اسکریپت r4](../../ops/manual_deploy/releases/deploy-ime-crm-messaging-20261213-r4.sh) اگر این ماژول غایب باشد، نسخهٔ معتبر آن را از همان آرشیو اضافه می‌کند و بارگذاری آن را پیش از نصب بررسی می‌کند. مسیر نامعتبر یا پیوند نمادین موجب توقف آماده‌سازی می‌شود. در بازگشت از نصب، فایل تازه حذف و نسخهٔ قبلی فایل موجود بازیابی می‌شود. بسته به مهاجرت دیتابیس نیاز ندارد. اجرای r4 روی سرور هنوز تأیید نشده است.
+بک‌اند بسته از کامیت `56a096e` و فرانت از `a4d6e30` ساخته شده‌اند. r3 هر دو تعارض بورس را روی سرور برطرف کرد و تنها مانع گزارش‌شده در مرحلهٔ آماده‌سازی `customers/contact_phones.py` بود که در مسیر مستقر فایل عادیِ قابل استفاده تشخیص داده نشد. [اسکریپت r4](../../ops/manual_deploy/releases/deploy-ime-crm-messaging-20261213-r4.sh) ماژول غایب را از همان آرشیو اضافه می‌کند و بارگذاری آن را پیش از نصب بررسی می‌کند. لاگ سرور نصب موفق r4 را ثبت کرد. دریافت رسمی پس از فعال‌سازی همچنان شکست خورد.
 
 بازسازی محلی با هر دو تعارض بورس و ماژول غایب، بررسی Django، آزمون بارگذاری تنظیم اجازهٔ ارسال و ۲۱ تست متمرکز موفق بودند. مسیر بازگشت برای ماژول غایب و موجود آزمایش شد. اجرای پیشین ۶۸ تست، هفت شکست در سناریوهای ارسال گروهی و اعلان سفارش نشان داد.
 
-## Next action
-Review the market pages locally. Run the relevant backend/frontend verification before packaging or deployment.
+### اصلاح زمان اجرای دریافت بورس
+
+اجرای تشخیصی روی سرور نشان داد تنظیم `MARKET_HTTP_TIMEOUT_SECONDS` در پیکربندی مستقر نیست و `logger` در مسیر خطای معاملات تعریف نشده است. [اصلاحیهٔ زمان اجرا](../../ops/manual_deploy/releases/deploy-ime-runtime-hotfix-20261213.sh) مقدار پیش‌فرض ۱۵ ثانیه و تعریف ثبت خطا را روی دو ماژول مستقر اعمال می‌کند و پس از بررسی سلامت بک‌اند، هر بخش بورس را به‌صورت مستقل به‌روزرسانی می‌کند. فرانت، آرشیوهای r4 و مهاجرت دیتابیس در اجرای اصلاحیه دخیل نیستند.
+
+فقط `C:/Users/aria/deploy/ime-runtime-hotfix-20261213/deploy-ime-runtime-hotfix-20261213.sh` را در حالت Binary به `/home/deploy/kavehmetal-release/` منتقل کنید.
+
+```bash
+cd /home/deploy/kavehmetal-release && sudo systemd-run --unit=tirexa-ime-runtime-hotfix-20261213 --collect /bin/bash "$PWD/deploy-ime-runtime-hotfix-20261213.sh" && sudo journalctl -u tirexa-ime-runtime-hotfix-20261213 -n 40 -f
+```
+
+آزمون ۵۳ تست بورس، ذخیرهٔ معاملات ۲۱ آذر در SQLite حافظه‌ای با تنظیم غایب و حفظ نسخهٔ قبلی در شبیه‌سازی شکست بررسی سلامت موفق بودند. منبع رسمی هنگام آزمایش تابلوی زنده، صفر عرضهٔ معتبر برگرداند و به‌روزرسانی موفق بود. نتیجهٔ اجرای اصلاحیه روی سرور با `IME_RUNTIME_PATCH`، `IME_HISTORY_REFRESH`، `IME_LIVE_REFRESH` و `IME_LAST_CONFIRMED_TRADE_DATE` مشخص می‌شود.

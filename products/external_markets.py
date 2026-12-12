@@ -137,7 +137,7 @@ def _post_json(url, payload):
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=settings.MARKET_HTTP_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=getattr(settings, "MARKET_HTTP_TIMEOUT_SECONDS", 15)) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise MarketSyncError("ارتباط با سرویس رسمی بورس کالا برقرار نشد.") from exc
@@ -156,7 +156,7 @@ def _get_json(url, query):
         headers={"Accept": "application/json", "User-Agent": "KavehMetal-MarketSync/1.0"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=settings.MARKET_HTTP_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=getattr(settings, "MARKET_HTTP_TIMEOUT_SECONDS", 15)) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise MarketSyncError("ارتباط با ارائه‌دهنده قیمت جهانی برقرار نشد.") from exc
