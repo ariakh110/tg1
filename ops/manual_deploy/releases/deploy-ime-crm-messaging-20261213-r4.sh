@@ -3,6 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 RELEASE=ime-crm-messaging-20261213
+ADDABLE_BACKEND_SOURCE=customers/contact_phones.py
 APP=/srv/tirexa
 BACK="$APP/backend"
 FRONT="$APP/frontend"
@@ -39,7 +40,7 @@ done
 [[ -n "$backend_python" ]] || fail "Backend virtual environment not found."
 
 install -d -m 0700 "$APP/release-backups"
-work="$(mktemp -d "$APP/release-backups/$RELEASE-r3.XXXXXX")"
+work="$(mktemp -d "$APP/release-backups/$RELEASE-r4.XXXXXX")"
 back_stage=''
 front_stage=''
 rollback_backend=0
@@ -52,8 +53,10 @@ finish() {
     while IFS= read -r file; do
       if [[ -f "$work/before/$file" ]]; then
         cp -a -- "$work/before/$file" "$BACK/$file" || printf 'ERROR: Could not restore %s\n' "$file" >&2
-      else
+      elif [[ "$file" == "$ADDABLE_BACKEND_SOURCE" && -f "$work/new-backend-source" ]]; then
         rm -f -- "$BACK/$file" || printf 'ERROR: Could not remove new %s\n' "$file" >&2
+      else
+        printf 'ERROR: Missing rollback record for %s\n' "$file" >&2
       fi
     done < "$work/backend-files.txt"
     systemctl restart tirexa-backend.service || printf 'ERROR: Backend restart requires attention.\n' >&2
@@ -80,7 +83,7 @@ CHECKSUMS
 )
 
 apply_overlay() {
-  "$backend_python" - "$@" <<'PY_OVERLAY'
+  "$backend_python" - "$ADDABLE_BACKEND_SOURCE" "$@" <<'PY_OVERLAY'
 import ast
 import subprocess
 import sys
@@ -88,7 +91,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import dedent, indent
 
-root, payload, manifest = (Path(arg).resolve() for arg in sys.argv[1:])
+addable_source, *directories = sys.argv[1:]
+root, payload, manifest = (Path(arg).resolve() for arg in directories)
 allowed = {'backend-files.txt': ('products/external_markets.py', 'products/ime_live.py', 'customers/contact_phones.py', 'customers/models.py', 'customers/serializers.py', 'customers/views.py', 'messaging/views.py'), 'frontend-files.txt': ('app/components/admin/CustomerCrmPanel.js',)}
 paths = allowed[manifest.name]
 expected = {f"{kind}/{name}" for kind in ("base", "updated") for name in paths}
@@ -245,11 +249,17 @@ def rebase_ime_live(current, _base, updated):
 
 def stage_source(name, temporary):
     target = root / name
-    if not target.is_file() or target.is_symlink() or not target.resolve().is_relative_to(root):
-        raise ValueError("missing or unsafe installed source")
+    if target.is_symlink() or not target.parent.is_dir() or target.parent.resolve() != target.parent:
+        raise ValueError("unsafe installed source path")
+    updated = read(payload / "updated" / name)
+    if not target.exists() and name == addable_source:
+        # نسخه‌های قدیمی ممکن است این ماژول را نداشته باشند. نسخهٔ تاییدشدهٔ بسته را اضافه می‌کنیم.
+        print(f"Adding packaged source absent from the installed backend: {name}", flush=True)
+        return updated
+    if not target.is_file():
+        raise ValueError("missing or invalid installed source")
     current = read(target)
     base = read(payload / "base" / name)
-    updated = read(payload / "updated" / name)
     if current == base:
         return updated
     if current == updated:
@@ -343,9 +353,11 @@ echo '==> Checking staged Django and CRM message permission policy'
 manage "$back_stage" check
 manage "$back_stage" shell -c '
 import inspect
+from customers.contact_phones import CustomerPhonesSerializer
 from customers.models import CrmContactChannel
 from messaging.views import MessagingSendView
 
+assert callable(CustomerPhonesSerializer.update)
 assert CrmContactChannel(consent="unknown").manual_send_allowed
 assert not CrmContactChannel(consent="revoked").manual_send_allowed
 assert not CrmContactChannel(consent="unknown", source="primary_phone_changed").manual_send_allowed
@@ -355,8 +367,18 @@ print("CRM permission policy verified.")
 '
 
 while IFS= read -r file; do
-  install -d -m0700 "$work/before/$(dirname -- "$file")"
-  cp -a -- "$BACK/$file" "$work/before/$file"
+  installed="$BACK/$file"
+  parent="$(dirname -- "$installed")"
+  if [[ ! -d "$parent" || -L "$parent" || -L "$installed" ]]; then
+    fail "Unsafe backend destination: $file"
+  elif [[ -f "$installed" ]]; then
+    install -d -m0700 "$work/before/$(dirname -- "$file")"
+    cp -a -- "$installed" "$work/before/$file"
+  elif [[ "$file" == "$ADDABLE_BACKEND_SOURCE" && ! -e "$installed" ]]; then
+    printf '%s\n' "$file" > "$work/new-backend-source"
+  else
+    fail "Missing or invalid backend destination: $file"
+  fi
 done < "$work/backend-files.txt"
 
 echo '==> Activating backend'
