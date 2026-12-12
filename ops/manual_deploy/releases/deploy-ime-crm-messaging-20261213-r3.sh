@@ -39,7 +39,7 @@ done
 [[ -n "$backend_python" ]] || fail "Backend virtual environment not found."
 
 install -d -m 0700 "$APP/release-backups"
-work="$(mktemp -d "$APP/release-backups/$RELEASE-r2.XXXXXX")"
+work="$(mktemp -d "$APP/release-backups/$RELEASE-r3.XXXXXX")"
 back_stage=''
 front_stage=''
 rollback_backend=0
@@ -100,9 +100,9 @@ def read(path):
     return path.read_bytes().removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")
 
 
-def ime_sync_function(source):
-    return next(node for node in ast.parse(source).body
-                if isinstance(node, ast.FunctionDef) and node.name == "sync_ime_market")
+def find_function(module, name):
+    [function] = [node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == name]
+    return function
 
 
 def uses_trade_write(node, method):
@@ -121,9 +121,9 @@ def ime_error_handler(function):
 def rebase_ime_history(current, base, updated):
     # ???????? ????? ???? ???? ??? ?? ???? ???? ??? ??? ?? ?? ????? ????? ?????.
     # ??? ????? ?????????? ?????????? ? ?????? ???? ????? ?? ???????? ???? ??????? ???????.
-    live_function = ime_sync_function(current)
-    base_function = ime_sync_function(base)
-    updated_function = ime_sync_function(updated)
+    live_function, base_function, updated_function = (
+        find_function(ast.parse(source), "sync_ime_market") for source in (current, base, updated)
+    )
     [old_loop] = [node for node in ast.walk(base_function)
                   if isinstance(node, ast.For) and uses_trade_write(node, "update_or_create")]
     [new_block] = [node for node in ast.walk(updated_function)
@@ -164,38 +164,131 @@ def rebase_ime_history(current, base, updated):
     return "".join(lines).encode("utf-8")
 
 
+def matching_statement(function, statement):
+    [pattern] = ast.parse(statement).body
+    matches = [node for node in ast.walk(function) if ast.dump(node) == ast.dump(pattern)]
+    if len(matches) > 1:
+        raise ValueError(f"{function.name} contains multiple candidate statements")
+    return matches[0] if matches else None
+
+
+def rebase_ime_live(current, _base, updated):
+    # فقط مسیر پاسخ خالی را روی کد مستقر اعمال می‌کند و تنظیم اتصال، اعتبارسنجی و ثبت خطای سرور را حفظ می‌کند.
+    module = ast.parse(current)
+    release = ast.parse(updated)
+    lines = current.decode("utf-8").splitlines(keepends=True)
+    edits = []
+
+    def edit(node, code, *, insert=False):
+        start = node.lineno - 1
+        prefix = lines[start][:node.col_offset]
+        end = start if insert else node.end_lineno
+        tail = b"" if insert else lines[end - 1].encode("utf-8")[node.end_col_offset:].strip()
+        if prefix.strip() or (tail and not tail.startswith(b"#")):
+            raise ValueError("IME live statement shares a line with installed code")
+        edits.append((start, end, indent(code, prefix) + "\n"))
+
+    get_json = find_function(module, "_get_json")
+    release_get_json = find_function(release, "_get_json")
+    [release_handler] = [node for node in ast.walk(release_get_json)
+                         if isinstance(node, ast.ExceptHandler) and ast.unparse(node.type) == "urllib.error.HTTPError"]
+    empty_market = release_handler.body[0]
+    handlers = [node for node in ast.walk(get_json) if isinstance(node, ast.ExceptHandler) and node.type is not None]
+    typed_handlers = [node for node in handlers if ast.unparse(node.type) == "urllib.error.HTTPError"]
+    candidates = typed_handlers or [
+        node for node in handlers if ast.unparse(node.type) == "Exception"
+        and any(isinstance(expr, ast.Raise) and expr.exc is not None
+                and ast.unparse(expr.exc) == "MarketSyncError(ERROR)" for expr in node.body)
+    ]
+    if len(candidates) != 1:
+        raise ValueError("Unrecognized IME live HTTP error handler")
+    [handler] = candidates
+    if handler.name != release_handler.name or handler.body[0].lineno == handler.lineno:
+        raise ValueError("Unrecognized IME live HTTP error handler")
+    if not typed_handlers:
+        empty_market.test = ast.BoolOp(op=ast.And(), values=[
+            ast.parse("isinstance(exc, urllib.error.HTTPError)", mode="eval").body, empty_market.test
+        ])
+    code = ast.unparse(empty_market)
+    if not matching_statement(get_json, code):
+        if any(isinstance(node, ast.Constant) and node.value == 404 for node in ast.walk(handler)):
+            raise ValueError("IME live HTTP handler already has a different 404 policy")
+        edit(handler.body[0], code, insert=True)
+    if not any(isinstance(node, ast.Import) and any(alias.name == "urllib.error" and not alias.asname
+                                                   for alias in node.names) for node in module.body):
+        [request_import] = [node for node in module.body if isinstance(node, ast.Import)
+                            and any(alias.name == "urllib.request" and not alias.asname for alias in node.names)]
+        edit(request_import, "import urllib.error", insert=True)
+
+    parse = find_function(module, "parse_snapshot")
+    strict_market = matching_statement(parse, "if market is None:\n    raise ValueError('industrial market missing')")
+    if strict_market:
+        edit(strict_market, "market = market or {}")
+    elif not matching_statement(parse, "market = market or {}"):
+        raise ValueError("Unrecognized IME live parser market validation")
+
+    sync = find_function(module, "sync_ime_live")
+    strict_fetch = matching_statement(sync, "snapshot = parse_snapshot(_get_json(MARKETS_URL), _get_json(OFFERS_URL))")
+    offer_fetch = "offers = _get_json(OFFERS_URL)"
+    market_fetch = "markets = _get_json(MARKETS_URL) if isinstance(offers, list) and offers else []"
+    snapshot = "snapshot = parse_snapshot(markets, offers)"
+    if strict_fetch:
+        edit(strict_fetch, "\n".join((offer_fetch, market_fetch, snapshot)))
+    elif not all(matching_statement(sync, code) for code in (offer_fetch, market_fetch, snapshot)):
+        raise ValueError("Unrecognized IME live snapshot fetch")
+
+    for start, end, code in sorted(edits, reverse=True):
+        lines[start:end] = [code]
+    print("Rebased IME live empty responses onto the installed source.", flush=True)
+    return "".join(lines).encode("utf-8")
+
+
+def stage_source(name, temporary):
+    target = root / name
+    if not target.is_file() or target.is_symlink() or not target.resolve().is_relative_to(root):
+        raise ValueError("missing or unsafe installed source")
+    current = read(target)
+    base = read(payload / "base" / name)
+    updated = read(payload / "updated" / name)
+    if current == base:
+        return updated
+    if current == updated:
+        return current
+    files = [temporary / filename for filename in ("live", "base", "release")]
+    for path, content in zip(files, (current, base, updated)):
+        path.write_bytes(content)
+    merge = subprocess.run(["git", "merge-file", "-p", *map(str, files)], capture_output=True)
+    if merge.returncode == 0:
+        return merge.stdout
+    if not 0 < merge.returncode <= 127:
+        raise ValueError(f"source merge failed (git exit {merge.returncode})")
+    if name == "products/external_markets.py":
+        return rebase_ime_history(current, base, updated)
+    if name == "products/ime_live.py":
+        return rebase_ime_live(current, base, updated)
+    raise ValueError("overlapping production edits")
+
+
+staged = {}
+conflicts = []
 with TemporaryDirectory(dir=manifest.parent) as temp:
-    temporary = Path(temp)
     for name in paths:
-        target = root / name
-        if not target.is_file() or target.is_symlink() or not target.resolve().is_relative_to(root):
-            sys.exit(f"ERROR: Missing or unsafe installed source: {name}")
-        current = read(target)
-        base = read(payload / "base" / name)
-        updated = read(payload / "updated" / name)
-        if current == base:
-            result = updated
-        elif current == updated:
-            result = current
+        try:
+            result = stage_source(name, Path(temp))
+            if name.endswith(".py"):
+                compile(result, name, "exec")
+        except (OSError, SyntaxError, ValueError) as error:
+            conflicts.append(name)
+            print(f"ERROR: {name}: {error}", file=sys.stderr, flush=True)
         else:
-            files = [temporary / filename for filename in ("live", "base", "release")]
-            for path, content in zip(files, (current, base, updated)):
-                path.write_bytes(content)
-            merge = subprocess.run(["git", "merge-file", "-p", *map(str, files)], capture_output=True)
-            if merge.returncode == 0:
-                result = merge.stdout
-            elif 0 < merge.returncode <= 127 and name == "products/external_markets.py":
-                try:
-                    result = rebase_ime_history(current, base, updated)
-                except (StopIteration, SyntaxError, ValueError) as error:
-                    sys.exit(f"ERROR: Cannot safely rebase {name}: {error}. Live files are unchanged.")
-            else:
-                sys.exit(f"ERROR: Overlapping production edits in {name}. Live files are unchanged.")
-        if target.suffix == ".py":
-            compile(result, name, "exec")
-        target.write_bytes(result)
-        target.chmod(0o644)
-        print(f"Verified staged source: {name}")
+            staged[name] = result
+            print(f"Verified staged source: {name}", flush=True)
+if conflicts:
+    sys.exit(f"ERROR: {len(conflicts)} source file(s) could not be staged. Live files are unchanged.")
+for name, result in staged.items():
+    target = root / name
+    target.write_bytes(result)
+    target.chmod(0o644)
 manifest.write_text("".join(f"{name}\n" for name in paths), encoding="utf-8")
 PY_OVERLAY
 }
@@ -238,8 +331,10 @@ tar --exclude='./node_modules' --exclude='./.next' --exclude='./.git' --exclude=
   --exclude='./.npmrc' --exclude='./.turbo' -C "$FRONT" -cf - . \
   | tar --no-same-owner -C "$front_stage" -xf -
 chmod 0755 "$back_stage" "$front_stage"
-apply_overlay "$back_stage" "$work/backend-payload" "$work/backend-files.txt"
-apply_overlay "$front_stage" "$work/frontend-payload" "$work/frontend-files.txt"
+staging_ok=1
+apply_overlay "$back_stage" "$work/backend-payload" "$work/backend-files.txt" || staging_ok=0
+apply_overlay "$front_stage" "$work/frontend-payload" "$work/frontend-files.txt" || staging_ok=0
+(( staging_ok )) || fail "Review all source staging errors above. Live files are unchanged."
 bash -n "$front_stage/ops/deploy_frontend_release.sh"
 node "$front_stage/ops/check_release_security.mjs" "$front_stage"
 
