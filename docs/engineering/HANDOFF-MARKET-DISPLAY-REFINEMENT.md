@@ -31,15 +31,15 @@ Spec delta and tasks: openspec/changes/update-market-price-change-and-history/.
 
 ### بستهٔ مشترک ۲۲ آذر ۱۴۰۵
 
-پوشهٔ `C:/Users/aria/deploy/ime-crm-messaging-20261213` اصلاح دریافت بورس کالا و اجازهٔ ارسال تکی CRM را در سه فایل فرانت، بک‌اند و اسکریپت راه‌اندازی جمع می‌کند. فایل‌ها را در حالت Binary به `/home/deploy/kavehmetal-release/` منتقل کنید. این بسته جایگزین بستهٔ جداگانهٔ `ime-auto-sync-recovery-20261212` است.
+بستهٔ مشترک اصلاح دریافت بورس کالا و اجازهٔ ارسال تکی CRM را منتشر می‌کند. دو آرشیو `ime-crm-messaging-20261213-backend.tar.gz` و `ime-crm-messaging-20261213-frontend.tar.gz` از پوشهٔ `C:/Users/aria/deploy/ime-crm-messaging-20261213` در `/home/deploy/kavehmetal-release/` بارگذاری و در اجرای اول اعتبارسنجی شدند. برای اجرای مجدد فقط اسکریپت `deploy-ime-crm-messaging-20261213-r2.sh` را از پوشهٔ `C:/Users/aria/deploy/ime-crm-messaging-20261213-r2` در حالت Binary به همان مسیر منتقل کنید.
 
 ```bash
-cd /home/deploy/kavehmetal-release && sudo systemd-run --unit=tirexa-ime-crm-messaging-20261213 --collect /bin/bash "$PWD/deploy-ime-crm-messaging-20261213.sh" && sudo journalctl -u tirexa-ime-crm-messaging-20261213 -n 40 -f
+cd /home/deploy/kavehmetal-release && sudo systemd-run --unit=tirexa-ime-crm-messaging-20261213-r2 --collect /bin/bash "$PWD/deploy-ime-crm-messaging-20261213-r2.sh" && sudo journalctl -u tirexa-ime-crm-messaging-20261213-r2 -n 40 -f
 ```
 
 `IME_CRM_DEPLOY_EXIT=0` وضعیت نصب را نشان می‌دهد. `IME_HISTORY_REFRESH=updated` و `IME_LAST_CONFIRMED_TRADE_DATE` نتیجهٔ دریافت گزارش و آخرین تاریخ معاملات تأییدشده را ثبت می‌کنند.
 
-بک‌اند بسته از کامیت `56a096e` و فرانت از `a4d6e30` ساخته شده‌اند. تغییرات تقویم و APK مستقل‌اند. اعتبارسنجی محلی اعمال بسته روی نسخهٔ پیشین و نسخهٔ دارای تقویم، اجرای تکراری، حفظ ویرایش غیرهم‌پوشان و توقف در صورت تعارض را بررسی کرد. بسته به مهاجرت دیتابیس نیاز ندارد. اجرای واقعی روی سرور هنوز تأیید نشده است.
+بک‌اند بسته از کامیت `56a096e` و فرانت از `a4d6e30` ساخته شده‌اند. اجرای اول در مرحلهٔ آماده‌سازی با تعارض در `products/external_markets.py` متوقف شد. [اسکریپت r2](../../ops/manual_deploy/releases/deploy-ime-crm-messaging-20261213-r2.sh) در این وضعیت حلقهٔ شناخته‌شدهٔ ذخیرهٔ معاملات را روی نسخهٔ مستقر به‌روزرسانی می‌کند و ثبت خطای سفارشی سرور را حفظ می‌کند. اگر ساختار ذخیره‌سازی قابل تشخیص نباشد، آماده‌سازی متوقف می‌شود. اجرای محلی روی نسخهٔ قدیمی، نسخهٔ دارای ثبت خطای سفارشی، اجرای تکراری و سناریوهای تعارض بررسی شد. بسته به مهاجرت دیتابیس نیاز ندارد. نتیجهٔ اجرای r2 روی سرور در انتظار اجرای دستور بالا است.
 
 ## Next action
 Review the market pages locally. Run the relevant backend/frontend verification before packaging or deployment.
