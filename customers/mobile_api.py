@@ -474,12 +474,15 @@ class MobileActivityCreateSerializer(serializers.Serializer):
 
 
 class MobileActivityCreateView(MobileRoleAPIView):
-    def post(self, request):
+    def post(self, request, pk):
         serializer = MobileActivityCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        # فعالیت فقط روی پروندهٔ مسیر ثبت می‌شود و شناسهٔ ناسازگار پذیرفته نیست.
+        if data["customer_id"] != pk:
+            raise serializers.ValidationError({"customer_id": "شناسهٔ مشتری با پروندهٔ انتخاب‌شده هم‌خوانی ندارد."})
         customer = get_object_or_404(
-            _customer_scope(request.user, self.role_code), pk=data["customer_id"]
+            _customer_scope(request.user, self.role_code), pk=pk
         )
         event_uuid = data["event_uuid"]
         defaults = {

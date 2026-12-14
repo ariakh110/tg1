@@ -1,5 +1,19 @@
 # تحویل: قابلیت‌های فروش همراه CRM موبایل
 
+## اصلاح ثبت بازاریابی همراه CRM در ۲۳ آذر ۱۴۰۵
+
+تابع ثبت فعالیت اکنون شناسهٔ مسیر را می‌پذیرد و یکسان بودن آن با شناسهٔ درخواست را بررسی می‌کند. کنترل دسترسی به پروندهٔ واگذارشده، مالکیت پیگیری و ثبت یک‌باره با UUID در تست تأیید شد. اصلاحیه فقط فایل `customers/mobile_api.py` را به‌روزرسانی می‌کند.
+
+[اسکریپت انتشار](../../ops/manual_deploy/releases/deploy-crm-mobile-activity-20261214.sh) در پوشهٔ `C:/Users/aria/deploy/crm-mobile-activity-20261214` آماده است. آن را به `/home/deploy/kavehmetal-release/` منتقل کنید و در PuTTY اجرا کنید.
+
+```bash
+cd /home/deploy/kavehmetal-release && sudo systemd-run --unit=tirexa-crm-mobile-activity-20261214 --collect /bin/bash "$PWD/deploy-crm-mobile-activity-20261214.sh" && sudo journalctl -u tirexa-crm-mobile-activity-20261214 -n 40 -f
+```
+
+`CRM_MOBILE_ACTIVITY_API=ready` آمادگی API را گزارش می‌دهد. ۲۱ تست متمرکز موفق شدند. اجرای اصلاحیه روی سرور هنوز تأیید نشده است.
+
+## تحویل اولیه
+
 تاریخ: ۲۰۲۶-۱۱-۱۱
 
 این تغییر ادامهٔ همراه CRM مستقل در مسیر محلی C:/Users/aria/Documents/DEV/platform/kavehmetal mobile است. انتشار backend هنوز انجام نشده است.

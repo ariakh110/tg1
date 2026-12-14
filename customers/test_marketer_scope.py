@@ -1,8 +1,12 @@
+from datetime import timedelta
+from uuid import uuid4
+
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.models import RoleCode, UserRole
-from .models import CrmTask, Customer
+from .models import CrmFollowUp, CrmTask, Customer
 
 
 class MarketerScopeTests(APITestCase):
@@ -39,3 +43,28 @@ class MarketerScopeTests(APITestCase):
     def test_staff_flag_does_not_grant_site_admin_permissions(self):
         self.assertEqual(self.client.get("/api/crm/customers/").status_code, 403)
         self.assertEqual(self.client.patch("/api/site-settings/", {"site_name": "Denied"}, format="json").status_code, 403)
+
+    def test_mobile_activity_and_follow_up_are_scoped_and_idempotent(self):
+        own = Customer.objects.create(name="Own", phone="09122222222", assigned_to=self.operator)
+        other = Customer.objects.create(name="Other", phone="09121111111", assigned_to=self.other)
+        url = self.base + "customers/{}/activities/"
+        payload = {
+            "event_uuid": str(uuid4()),
+            "customer_id": own.pk,
+            "channel": "whatsapp",
+            "body": "درخواست پیش‌فاکتور",
+            "follow_up_at": (timezone.now() + timedelta(days=1)).isoformat(),
+        }
+
+        rejected = self.client.post(url.format(other.pk), payload, format="json")
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        blocked = self.client.post(url.format(other.pk), {**payload, "customer_id": other.pk}, format="json")
+        self.assertEqual(blocked.status_code, 404, blocked.data)
+        created = self.client.post(url.format(own.pk), payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        follow_up = CrmFollowUp.objects.get(pk=created.data["follow_up_id"])
+        self.assertEqual(follow_up.owner, self.operator)
+        self.assertEqual(follow_up.customer, own)
+        replay = self.client.post(url.format(own.pk), payload, format="json")
+        self.assertEqual(replay.status_code, 200, replay.data)
+        self.assertEqual(replay.data["follow_up_id"], follow_up.pk)
